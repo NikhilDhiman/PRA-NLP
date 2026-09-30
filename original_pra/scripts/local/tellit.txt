@@ -1,0 +1,40 @@
+#### Use this to test the released reward model as a server: ||______________
+env LD_LIBRARY_PATH="$CONDA_PREFIX/lib" \
+    python -m vllm.entrypoints.openai.api_server \
+    --model process-reward-agents/qwen3-4b-pra-reward-v1.0 \
+    --host 127.0.0.1 \
+    --port 8400 \
+    --tensor-parallel-size 1 \
+    --dtype bfloat16 \
+    --max-model-len 4096 \
+    --gpu-memory-utilization 0.5 \
+    --enforce-eager
+
+#### Use this to run policy.py ||______________
+
+source /apps/common/software/Miniconda3/24.7.1-0/etc/profile.d/conda.sh
+conda activate pra_env
+
+# Make the CUDA compiler/toolkit available.
+module load CUDA/13.0.2
+export CUDA_HOME=/apps/common/software/CUDA/13.0.2
+
+# Reuse downloaded models.
+export HF_HOME="/scratch/$USER/hf_cache"
+
+# Go to the repository.
+cd /home/suhridd22/Projects/Side_Projects/PRA-NLP/original_pra
+
+# Run policy inference with Conda's C++ libraries prioritized.
+env LD_LIBRARY_PATH="$CONDA_PREFIX/lib" \
+    python -u scripts/local/policy_smoke.py
+
+#### Use this to run reward_smoke.py ||______________
+
+source activate /home/suhridd22/.conda/envs/pra_env
+export HF_HOME="/scratch/$USER/hf_cache"
+
+cd /home/suhridd22/Projects/Side_Projects/PRA-NLP/original_pra
+
+env LD_LIBRARY_PATH="$CONDA_PREFIX/lib" \
+    python scripts/local/reward_smoke.py --case both --max-tokens 3
