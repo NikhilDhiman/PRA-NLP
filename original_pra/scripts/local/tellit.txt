@@ -1,3 +1,5 @@
+### 29th September, 2026__________________________________________________________________________________
+
 #### Use this to test the released reward model as a server: ||______________
 env LD_LIBRARY_PATH="$CONDA_PREFIX/lib" \
     python -m vllm.entrypoints.openai.api_server \
@@ -34,7 +36,41 @@ env LD_LIBRARY_PATH="$CONDA_PREFIX/lib" \
 source activate /home/suhridd22/.conda/envs/pra_env
 export HF_HOME="/scratch/$USER/hf_cache"
 
-cd /home/suhridd22/Projects/Side_Projects/PRA-NLP/original_pra
+cd /home/$USER/Projects/Side_Projects/PRA-NLP/original_pra
 
 env LD_LIBRARY_PATH="$CONDA_PREFIX/lib" \
     python scripts/local/reward_smoke.py --case both --max-tokens 3
+
+# Which compute to ask for 
+interact     --account=ml4science     --partition=a100_normal_q     --nodes=1     --ntasks=1     --cpus-per-task=4     --gres=gpu:1     --mem=32G     --time=01:00:00
+
+__________________            __________________
+xxxxxxxxxxxxxxxxxx END OF DAY xxxxxxxxxxxxxxxxxx
+__________________            __________________
+
+
+### 1st October, 2026__________________________________________________________________________________
+- I have created a arc_env.sh file under scripts 
+- You guys can setup your environment by using that as well.
+
+
+#Now Inside GPU allocation:
+# cd /home/suhridd22/Projects/Side_Projects/PRA-NLP/original_pra
+
+#policy test becomes:
+source scripts/arc_env.sh
+pra_python scripts/local/policy_smoke.py
+
+#reward client becomes:
+source scripts/arc_env.sh
+pra_python scripts/local/reward_smoke.py --case both --max-tokens 3
+
+NOTE : use source scripts/arc_env.sh, NOT bash/arc_env.sh
+Sourcing changes your current shell. 
+Running it with bash would configure a child shell whose settings disappear when it exits.
+
+
+
+__________________            __________________
+xxxxxxxxxxxxxxxxxx END OF DAY xxxxxxxxxxxxxxxxxx
+__________________            __________________
