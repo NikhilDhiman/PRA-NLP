@@ -4,6 +4,18 @@ import sys
 from typing import Any, Optional, Sequence
 
 
+def _positive_int(value):
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    try:
+        result = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be a positive integer") from None
+    if result <= 0:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return result
+
+
 def get_base_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
 
@@ -15,6 +27,8 @@ def get_base_parser() -> argparse.ArgumentParser:
 
     parser.add_argument("--input_jsonl_path", type=str)
     parser.add_argument("--policy_model_path", type=str)
+    parser.add_argument("--policy_max_model_len", type=_positive_int, default=None,
+                        help="Optional policy context limit; otherwise use the model default")
     parser.add_argument("--trace_dir", type=str)
 
     parser.add_argument("--reward_model_path", type=str)
@@ -139,6 +153,13 @@ def parse_with_config(
         parser.set_defaults(**{k: v for k, v in cfg.items() if k in valid_dests})
 
     args = parser.parse_args(argv)
+
+    # argparse does not apply type conversion to non-string YAML defaults.
+    if args.policy_max_model_len is not None:
+        try:
+            args.policy_max_model_len = _positive_int(args.policy_max_model_len)
+        except argparse.ArgumentTypeError as exc:
+            parser.error(f"--policy_max_model_len: {exc}")
 
     missing = [name for name in required if getattr(args, name, None) in (None, "")]
     if missing:

@@ -138,6 +138,9 @@ def main(args):
     print(f"[INFO] mode: beam (width={args.beam_width}, candidates={args.beam_candidates})")
 
     mu_phi_tokenizer = AutoTokenizer.from_pretrained(args.reward_model_path, trust_remote_code=True)
+    policy_kwargs = {}
+    if args.policy_max_model_len is not None:
+        policy_kwargs["max_model_len"] = args.policy_max_model_len
     pi_theta = LLM(
         model=args.policy_model_path,
         dtype="bfloat16",
@@ -146,6 +149,7 @@ def main(args):
         tensor_parallel_size=args.tensor_parallel_size,
         gpu_memory_utilization=args.gpu_memory_utilization,
         enable_prefix_caching=args.enable_prefix_caching,
+        **policy_kwargs,
     )
     pi_theta_tokenizer = pi_theta.get_tokenizer()
     print(f"[INFO] prefix_caching: {args.enable_prefix_caching}")

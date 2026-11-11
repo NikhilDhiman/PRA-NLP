@@ -4,7 +4,9 @@ Run in a fresh Python process. No torch, transformers, vLLM, or FAISS is loaded.
 All generated files live in a temporary directory, printed on success.
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -17,6 +19,7 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
 calls = {"policy": 0, "init": 0, "retrieve": 0, "reward": []}
+policy_constructor_kwargs = []
 
 
 class Tokenizer:
@@ -35,7 +38,7 @@ class SamplingParams:
 
 class Policy:
     def __init__(self, **kwargs):
-        pass
+        policy_constructor_kwargs.append(kwargs)
 
     def get_tokenizer(self):
         return Tokenizer()
@@ -43,12 +46,16 @@ class Policy:
     def generate(self, prompts, sampling_params):
         calls["policy"] += 1
         assert len(prompts) == 1 and sampling_params.n == 2
+        step = 1 if calls["policy"] % 2 else 2
+        if step == 2:
+            assert "Step 1: High candidate" in prompts[0]
+        high_stop_reason = f"\nStep {step + 1}:" if step == 1 else None
         # Low reward first: keeping the second candidate proves score-based pruning.
         return [SimpleNamespace(outputs=[
-            SimpleNamespace(text="Step 1: Low candidate; the answer is (B).",
+            SimpleNamespace(text=f"Step {step}: Low candidate; the answer is (B).",
                             finish_reason="stop", stop_reason=None),
-            SimpleNamespace(text="Step 1: High candidate; the answer is (A).",
-                            finish_reason="stop", stop_reason=None),
+            SimpleNamespace(text=f"Step {step}: High candidate; the answer is (A).",
+                            finish_reason="stop", stop_reason=high_stop_reason),
         ])]
 
 
@@ -69,7 +76,7 @@ def retrieve(**kwargs):
 def reward(messages, *args):
     prompt = messages[-1]["content"]
     assert "=== DOCUMENTS ===" in prompt and "Offline evidence one." in prompt
-    score = 0.9 if "High candidate" in prompt else 0.1
+    score = 0.9 if prompt.rfind("High candidate") > prompt.rfind("Low candidate") else 0.1
     calls["reward"].append(score)
     # Use the real reward parser, including its fallback for decoded scores.
     return {"text": f"{score},0", "logprobs": {"tokens": [], "top_logprobs": []}}
@@ -104,27 +111,79 @@ if __name__ == "__main__":
         from pra.inference import beam
         from pra.utils import stages_beam
         args = beam.parse_args(["--config", str(run_dir / "config.yaml")])
-        assert args.sample_size == 1 and args.K_max == 1
+        assert args.policy_max_model_len == 4096
+        assert args.sample_size == 1 and args.K_max == 10
         assert args.beam_width == 1 and args.beam_candidates == 2
         assert args.visible_gpus == "0,1" and args.retriever_device == "cuda:1"
         assert args.theta_dep == 0 and args.retriever_sources == "textbooks"
         with patch.object(stages_beam, "call_mu_phi", reward):
             beam.main(args)
+        assert policy_constructor_kwargs[-1]["max_model_len"] == 4096
 
-    assert calls == {"policy": 1, "init": 1, "retrieve": 1, "reward": [0.1, 0.9]}, calls
+        baseline = beam.parse_args(["--config", str(REPO / "configs/inference/beam_qwen3_4b.yaml")])
+        assert baseline.policy_max_model_len is None
+        assert beam.parse_args(["--config", str(run_dir / "config.yaml"),
+                                "--policy_max_model_len", "2048"]).policy_max_model_len == 2048
+        for value in ("0", "-1", "1.5", "invalid"):
+            with contextlib.redirect_stderr(io.StringIO()) as errors:
+                try:
+                    beam.parse_args(["--policy_max_model_len", value])
+                except SystemExit as exc:
+                    assert exc.code == 2
+                else:
+                    raise AssertionError(f"Accepted invalid CLI context limit: {value}")
+            assert "--policy_max_model_len" in errors.getvalue()
+            assert "positive integer" in errors.getvalue()
+        for value in (0, -1, 1.5, True, "invalid"):
+            invalid_config = output / "invalid_config.yaml"
+            invalid_config.write_text(json.dumps({"policy_max_model_len": value}))
+            with contextlib.redirect_stderr(io.StringIO()) as errors:
+                try:
+                    beam.parse_args(["--config", str(invalid_config)])
+                except SystemExit as exc:
+                    assert exc.code == 2
+                else:
+                    raise AssertionError(f"Accepted invalid YAML context limit: {value}")
+            assert "--policy_max_model_len" in errors.getvalue()
+            assert "positive integer" in errors.getvalue()
+
+    assert calls == {"policy": 2, "init": 1, "retrieve": 2, "reward": [0.1, 0.9, 0.1, 0.9]}, calls
     smoke_io.export_prediction(run_dir)
     prediction = json.loads((run_dir / "final_prediction.json").read_text())
     assert prediction["predicted_answer"] == "A"
     result = json.loads(Path(prediction["result_file"]).read_text())[0]
     assert len(result["all_beams"]) == 1
-    assert result["all_beams"][0]["cumulative_score"] == 0.9
-    assert "High candidate" in result["steps"][0]
+    assert result["all_beams"][0]["cumulative_score"] == 1.8
+    assert len(result["steps"]) == 2
+    assert all("High candidate" in step for step in result["steps"])
     history = [json.loads(line) for line in Path(prediction["trace_file"]).read_text().splitlines()]
     assert any(row["action"] == "search" and row["output"]["count"] == 2 for row in history)
-    expansion = next(row for row in history if row["action"] == "beam_expansion")
+    expansions = [row for row in history if row["action"] == "beam_expansion"]
+    assert len(expansions) == 2
+    expansion = expansions[0]
     assert expansion["num_candidates"] == 2 and expansion["num_beams_kept"] == 1
     assert expansion["reward_with_evidence"]
     assert [score[1] for score in expansion["all_candidate_scores"]] == [0.1, 0.9]
+
+    # Exercise the full controller with the new setting omitted, as in old configs.
+    legacy_config = json.loads((run_dir / "config.yaml").read_text())
+    del legacy_config["policy_max_model_len"]
+    legacy_config["trace_dir"] = str(output / "legacy_beam")
+    legacy_path = output / "legacy_config.yaml"
+    legacy_path.write_text(json.dumps(legacy_config))
+    with patch.dict(sys.modules, stubs), patch.dict(os.environ, {"RSM_LOG_DIR": ""}):
+        legacy_args = beam.parse_args(["--config", str(legacy_path)])
+        assert legacy_args.policy_max_model_len is None
+        with patch.object(stages_beam, "call_mu_phi", reward):
+            beam.main(legacy_args)
+    assert len(policy_constructor_kwargs) == 2
+    assert "max_model_len" not in policy_constructor_kwargs[-1]
+    assert calls == {
+        "policy": 4,
+        "init": 2,
+        "retrieve": 4,
+        "reward": [0.1, 0.9, 0.1, 0.9, 0.1, 0.9, 0.1, 0.9],
+    }, calls
 
     launcher = REPO / "scripts/slurm/inference/pra_beam_one_question.slurm"
     subprocess.run(["bash", "-n", str(launcher)], check=True)

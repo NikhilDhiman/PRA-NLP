@@ -1,6 +1,7 @@
 config_name: beam_one_question_smoke
 input_jsonl_path: "${PRA_SMOKE_OUTPUT}/question.jsonl"
 policy_model_path: Qwen/Qwen3-4B-Instruct-2507
+policy_max_model_len: 4096
 reward_model_path: process-reward-agents/qwen3-4b-pra-reward-v1.0
 trace_dir: "${PRA_SMOKE_OUTPUT}/beam"
 visible_gpus: "0,1"
@@ -19,7 +20,7 @@ batch_size_pi_theta: 1
 batch_size_mu_phi: 1
 batch_size_rho: 1
 max_workers: 1
-K_max: 1
+K_max: 10
 theta_dep: 0
 theta_qual: 0.5
 aggregate_steps_for_reward: true
