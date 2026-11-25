@@ -23,6 +23,8 @@ set -eo pipefail
 #   PRA_OUTPUT_ROOT     - default: ./outputs
 #   PRA_RETRIEVER_INDEX - default: ./data/faiss_index
 #   VLLM_PORT           - reward-model server port override
+#   PRA_REWARD_DTYPE, PRA_REWARD_MAX_MODEL_LEN, PRA_REWARD_GPU_MEMORY_UTILIZATION
+#                       - optional overrides of reward_server_* config values
 #
 # Port rule:
 #   - If VLLM_PORT is set, use it.
@@ -90,6 +92,15 @@ if [ -z "$REWARD_MODEL_PATH" ]; then
   exit 4
 fi
 
+# Environment overrides config; unset values leave vLLM defaults unchanged.
+REWARD_DTYPE="${PRA_REWARD_DTYPE:-$(read_config reward_server_dtype)}"
+REWARD_MAX_MODEL_LEN="${PRA_REWARD_MAX_MODEL_LEN:-$(read_config reward_server_max_model_len)}"
+REWARD_GPU_MEMORY_UTILIZATION="${PRA_REWARD_GPU_MEMORY_UTILIZATION:-$(read_config reward_server_gpu_memory_utilization)}"
+REWARD_ARGS=()
+[ -z "$REWARD_DTYPE" ] || REWARD_ARGS+=(--dtype "$REWARD_DTYPE")
+[ -z "$REWARD_MAX_MODEL_LEN" ] || REWARD_ARGS+=(--max-model-len "$REWARD_MAX_MODEL_LEN")
+[ -z "$REWARD_GPU_MEMORY_UTILIZATION" ] || REWARD_ARGS+=(--gpu-memory-utilization "$REWARD_GPU_MEMORY_UTILIZATION")
+
 BASE_PORT="${VLLM_PORT_BASE:-8400}"
 if [ -n "${VLLM_PORT:-}" ]; then
   PORT="$VLLM_PORT"
@@ -99,6 +110,14 @@ else
   PORT="$BASE_PORT"
 fi
 VLLM_SERVER_URL="http://localhost:${PORT}"
+python - "$PORT" <<'PY'
+import socket, sys
+with socket.socket() as sock:
+    try:
+        sock.bind(("127.0.0.1", int(sys.argv[1])))
+    except OSError as exc:
+        raise SystemExit(f"[ERROR] Reward server port unavailable: {exc}")
+PY
 
 echo "============================================"
 echo "pra-beam local launcher"
@@ -107,6 +126,7 @@ echo "  Config:        $CONFIG_PATH"
 echo "  Client GPUs:   $CLIENT_GPUS"
 echo "  Server GPU:    $SERVER_GPU"
 echo "  Reward model:  $REWARD_MODEL_PATH"
+echo "  Reward options: ${REWARD_ARGS[*]:-(vLLM defaults)}"
 if [ -n "$NUM_SHARDS" ]; then
   echo "  Sharding:      shard ${SHARD_ID}/${NUM_SHARDS}"
 fi
@@ -117,11 +137,12 @@ nvidia-smi || true
 
 (
   export CUDA_VISIBLE_DEVICES="$SERVER_GPU"
-  python -m vllm.entrypoints.openai.api_server \
+  exec setsid python -m vllm.entrypoints.openai.api_server \
     --model "$REWARD_MODEL_PATH" \
     --port "$PORT" \
-    --host 0.0.0.0 \
+    --host 127.0.0.1 \
     --tensor-parallel-size 1 \
+    "${REWARD_ARGS[@]}" \
     --enforce-eager \
     > "$SERVER_LOG" 2>&1
 ) &
@@ -129,24 +150,37 @@ VLLM_PID=$!
 
 cleanup() {
   echo "[CLEANUP] stopping vLLM (pid=$VLLM_PID)"
-  kill "$VLLM_PID" 2>/dev/null || true
+  kill -TERM -- "-$VLLM_PID" 2>/dev/null || true
+  for _ in $(seq 1 10); do
+    kill -0 -- "-$VLLM_PID" 2>/dev/null || break
+    sleep 1
+  done
+  kill -KILL -- "-$VLLM_PID" 2>/dev/null || true
   wait "$VLLM_PID" 2>/dev/null || true
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 echo "[SERVER] waiting for ${VLLM_SERVER_URL}/health ..."
+READY=0
 for _ in $(seq 1 180); do
-  if curl -fs "${VLLM_SERVER_URL}/health" > /dev/null 2>&1; then
-    echo "[SERVER] ready"
-    break
-  fi
   if ! kill -0 "$VLLM_PID" 2>/dev/null; then
     echo "[SERVER] vLLM died before becoming ready. Tail:" >&2
     tail -n 200 "$SERVER_LOG" >&2
     exit 5
   fi
+  if curl --max-time 2 -fs "${VLLM_SERVER_URL}/health" > /dev/null 2>&1; then
+    echo "[SERVER] ready"
+    READY=1
+    break
+  fi
   sleep 2
 done
+if [ "$READY" != 1 ]; then
+  echo "[SERVER] readiness timed out" >&2
+  exit 5
+fi
 
 export CUDA_VISIBLE_DEVICES="$CLIENT_GPUS"
 if [ -n "$NUM_SHARDS" ]; then

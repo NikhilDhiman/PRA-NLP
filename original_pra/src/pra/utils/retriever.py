@@ -101,6 +101,10 @@ class MedCPTRetriever:
         for q_idx in range(len(query_embeddings)):
             results = []
             for idx, score in zip(indices[q_idx], scores[q_idx]):
+                if idx == -1:  # FAISS pads results when fewer than topk exist.
+                    continue
+                if idx < 0 or idx >= len(self.in_mem_sources.data[source]):
+                    raise ValueError(f"Invalid FAISS ID {idx} for source {source!r}")
                 result = self.in_mem_sources.get(source, idx).copy()
                 result["score"] = float(score)
                 results.append(result)

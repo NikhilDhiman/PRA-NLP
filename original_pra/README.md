@@ -128,6 +128,21 @@ scripts/local/inference/pra_beam_local.sh configs/inference/beam_qwen3_4b.yaml 0
 # -> $PRA_OUTPUT_ROOT/logs/beam/local_<ts>/
 ```
 
+The local launcher reads `reward_server_dtype`, `reward_server_max_model_len`,
+and `reward_server_gpu_memory_utilization` from YAML, overridden respectively by
+`PRA_REWARD_DTYPE`, `PRA_REWARD_MAX_MODEL_LEN`, and
+`PRA_REWARD_GPU_MEMORY_UTILIZATION`. These launcher-only settings are independent
+of `config_name`; unconfigured values use vLLM defaults. The smoke YAML specifies
+`bfloat16`, `4096`, and `0.5`. Older prepared smoke configs lack these keys:
+regenerate one, or set those three environment variables before launching it.
+The launcher logs its reward options; `gpu_memory_utilization` controls policy.
+
+Optional `inference_seed` in the YAML (or `--inference_seed` on `pra-beam`)
+sets the policy vLLM engine seed. `summary.json` records the requested seed and
+the engine's resolved seed. When omitted, the vLLM default is unchanged. Fix model versions, input order, sharding,
+batching, and runtime environment as well; a seed alone does not guarantee
+identical outputs across runs or hardware.
+
 Sharded run (parallelize the dataset across N workers; each shard needs its
 own reward-model vLLM server, on a distinct port):
 

@@ -141,6 +141,8 @@ def main(args):
     policy_kwargs = {}
     if args.policy_max_model_len is not None:
         policy_kwargs["max_model_len"] = args.policy_max_model_len
+    if args.inference_seed is not None:
+        policy_kwargs["seed"] = args.inference_seed
     pi_theta = LLM(
         model=args.policy_model_path,
         dtype="bfloat16",
@@ -151,6 +153,8 @@ def main(args):
         enable_prefix_caching=args.enable_prefix_caching,
         **policy_kwargs,
     )
+    args.resolved_inference_seed = pi_theta.model_config.seed
+    print(f"[INFO] Resolved policy engine seed: {args.resolved_inference_seed}")
     pi_theta_tokenizer = pi_theta.get_tokenizer()
     print(f"[INFO] prefix_caching: {args.enable_prefix_caching}")
 

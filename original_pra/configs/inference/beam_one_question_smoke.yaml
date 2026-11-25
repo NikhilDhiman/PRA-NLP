@@ -3,6 +3,9 @@ input_jsonl_path: "${PRA_SMOKE_OUTPUT}/question.jsonl"
 policy_model_path: Qwen/Qwen3-4B-Instruct-2507
 policy_max_model_len: 4096
 reward_model_path: process-reward-agents/qwen3-4b-pra-reward-v1.0
+reward_server_dtype: bfloat16
+reward_server_max_model_len: 4096
+reward_server_gpu_memory_utilization: 0.5
 trace_dir: "${PRA_SMOKE_OUTPUT}/beam"
 visible_gpus: "0,1"
 retriever_device: cuda:1
