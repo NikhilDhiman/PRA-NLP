@@ -197,6 +197,20 @@ if __name__ == "__main__":
         "reward": [0.1, 0.9, 0.1, 0.9, 0.1, 0.9, 0.1, 0.9],
     }, calls
 
+    # Exercise the opt-in policy through the real controller and saved summary.
+    archive_config = dict(legacy_config, beam_completed_policy="archive", trace_dir=str(output / "archive_beam"))
+    archive_path = output / "archive_config.yaml"
+    archive_path.write_text(json.dumps(archive_config))
+    with patch.dict(sys.modules, stubs), patch.dict(os.environ, {"RSM_LOG_DIR": "", "PRA_TRACE_BEAM_CANDIDATES": "0"}):
+        archive_args = beam.parse_args(["--config", str(archive_path)])
+        with patch.object(stages_beam, "call_mu_phi", reward):
+            beam.main(archive_args)
+    archive_summary = next((output / "archive_beam").glob("*/summary.json"))
+    assert json.loads(archive_summary.read_text())["args"]["beam_completed_policy"] == "archive"
+    assert json.loads(archive_summary.read_text())["args"]["beam_candidate_tracing"] is False
+    archive_results = json.loads(archive_summary.with_name("all_medqa_input_outputs.json").read_text())
+    assert len(archive_results[0]["all_beams"]) == 1
+
     launcher = REPO / "scripts/slurm/inference/pra_beam_one_question.slurm"
     subprocess.run(["bash", "-n", str(launcher)], check=True)
     for missing in ("textbooks.index", "textbooks_texts.json", "inference_retrieval_result.json"):

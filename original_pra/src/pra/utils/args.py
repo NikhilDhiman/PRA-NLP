@@ -90,13 +90,17 @@ def add_beam_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     parser.add_argument("--beam_candidates", type=int,
                         help="Number of candidates to generate per beam expansion")
     parser.add_argument("--beam_final_selection", type=str,
-                        choices=["cumulative"],
+                        choices=["cumulative", "average"], default="cumulative",
                         help="How to select the final beam (affects saved steps + headline accuracy)")
+    parser.add_argument("--beam_scoring_scope", choices=["final_only", "search_and_final"],
+                        default="final_only", help="Apply final scoring to final selection only or also to search ranking")
+    parser.add_argument("--beam_completed_policy", choices=["legacy", "archive"], default="legacy",
+                        help="Keep retained completed paths in a separate archive, or reproduce legacy behavior")
     parser.add_argument(
         "--beam_require_parsable_answer",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="For cumulative selection, only consider beams with a parsable final answer (default: true)",
+        help="Only consider beams with a parsable final answer (default: true)",
     )
     parser.add_argument("--adaptive_beam", action="store_true",
                         help="Enable adaptive beam settings (vary beam_width / beam_candidates by step)")
@@ -169,6 +173,12 @@ def parse_with_config(
     if args.inference_seed is not None:
         if isinstance(args.inference_seed, bool) or not isinstance(args.inference_seed, int):
             parser.error("--inference_seed must be an integer")
+    if getattr(args, "beam_completed_policy", "legacy") not in ("legacy", "archive"):
+        parser.error("--beam_completed_policy must be legacy or archive")
+    if getattr(args, "beam_final_selection", "cumulative") not in ("cumulative", "average"):
+        parser.error("--beam_final_selection must be cumulative or average")
+    if getattr(args, "beam_scoring_scope", "final_only") not in ("final_only", "search_and_final"):
+        parser.error("--beam_scoring_scope must be final_only or search_and_final")
 
     missing = [name for name in required if getattr(args, name, None) in (None, "")]
     if missing:

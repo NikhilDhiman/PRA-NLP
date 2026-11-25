@@ -91,6 +91,7 @@ def _chunks(seq, size):
 
 
 def main(args):
+    args.beam_candidate_tracing = os.environ.get("PRA_TRACE_BEAM_CANDIDATES") == "1"
     if os.environ.get("CUDA_VISIBLE_DEVICES"):
         vis = os.environ["CUDA_VISIBLE_DEVICES"]
         if args.visible_gpus and args.visible_gpus != vis:
@@ -167,7 +168,9 @@ def main(args):
         beam_width=args.beam_width,
         beam_candidates=args.beam_candidates,
         beam_final_selection=args.beam_final_selection,
+        beam_scoring_scope=args.beam_scoring_scope,
         beam_require_parsable_answer=args.beam_require_parsable_answer,
+        beam_completed_policy=args.beam_completed_policy,
         adaptive_beam=args.adaptive_beam,
         beam_candidates_start=args.beam_candidates_start,
         beam_candidates_end=args.beam_candidates_end,
