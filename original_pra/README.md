@@ -116,6 +116,24 @@ to your cluster's GPU type if needed (e.g. `gpu:H100:N`), and set
 
 ### Beam-search inference
 
+`beam_final_selection` chooses `cumulative` (default) or `average`, where
+average divides the sum of quality rewards by the number of generated steps.
+`beam_scoring_scope: final_only` (default) keeps cumulative search ranking and
+uses the selected method for the final choice. `search_and_final` also uses it
+for pruning, dependency decisions, and selection of the retrieval-query path.
+Ties retain candidate order. `beam_completed_policy` defaults to `legacy`;
+`archive` retains completed survivors separately. These settings are saved in
+the summary and per-question results. A final-only change cannot recover paths
+already pruned during search.
+
+Set `PRA_TRACE_BEAM_CANDIDATES=1` to save candidate reasoning text, quality
+reward histories, scores, and pruning outcomes. It is off by default; the
+effective setting is recorded in the summary and each question's result. The
+trace can include sensitive generated text, so protect and retain it accordingly.
+Even with candidate tracing off, existing search traces contain queries and
+evidence previews, and results include the input question. Summary arguments
+include the reward URL; do not put credentials in that URL.
+
 Single run (no sharding):
 
 ```bash
@@ -127,6 +145,49 @@ sbatch scripts/slurm/inference/pra_beam.slurm configs/inference/beam_qwen3_4b.ya
 scripts/local/inference/pra_beam_local.sh configs/inference/beam_qwen3_4b.yaml 0,1,2
 # -> $PRA_OUTPUT_ROOT/logs/beam/local_<ts>/
 ```
+
+The local launcher reads `reward_server_dtype`, `reward_server_max_model_len`,
+and `reward_server_gpu_memory_utilization` from YAML, overridden respectively by
+`PRA_REWARD_DTYPE`, `PRA_REWARD_MAX_MODEL_LEN`, and
+`PRA_REWARD_GPU_MEMORY_UTILIZATION`. These launcher-only settings are independent
+of `config_name`; unconfigured values use vLLM defaults. The smoke YAML specifies
+`bfloat16`, `4096`, and `0.5`. Older prepared smoke configs lack these keys:
+regenerate one, or set those three environment variables before launching it.
+The launcher logs its reward options; `gpu_memory_utilization` controls policy.
+
+Optional `inference_seed` in the YAML (or `--inference_seed` on `pra-beam`)
+sets the policy vLLM engine seed. `summary.json` records the requested seed and
+the engine's resolved seed. When omitted, the vLLM default is unchanged. Fix model versions, input order, sharding,
+batching, and runtime environment as well; a seed alone does not guarantee
+identical outputs across runs or hardware.
+
+#### Completed beam paths
+
+`beam_completed_policy: legacy` is the default and preserves the existing PRA
+implementation: generation expands only active beams; each reward step ranks
+new candidates by cumulative score and retains up to the current beam width.
+Previously completed beams in that list are not expanded and are discarded when
+new candidates replace the list. Pruned candidates are not retained. At EOS a
+candidate is complete; at `K_max` every retained candidate is forced complete.
+If generation returns no candidates, the controller stops that question and
+keeps the remaining list for final selection.
+
+Set `beam_completed_policy: archive` (or pass `--beam_completed_policy archive`
+to `pra-beam`) to retain completed paths that survive the usual per-step top-k
+pruning. Completed candidates compete with active candidates for slots at the
+step where they are created; thereafter the retained completed paths are moved
+to a separate archive and do not occupy active beam slots or compete in later
+intermediate pruning. Active descendants still compete for up to the current
+beam width. Search stops when no active paths remain, at `K_max`, or when no
+candidates are returned. The final selection pool is the archive plus any
+remaining paths if generation stopped early. Final selection filters
+unparsable answers when `beam_require_parsable_answer` is enabled; if none parse,
+the result is no answer. Pruned candidates are never archived. The archive is
+unbounded: with finite `K_max` its size is at most the sum of the per-step beam
+widths, but with an unlimited reasoning budget it can grow without limit.
+Archived paths appear in `all_beams`, including for shard merging. This opt-in
+mode changes search outcomes and must be recorded as a separate experiment,
+not silently compared as the legacy baseline.
 
 Sharded run (parallelize the dataset across N workers; each shard needs its
 own reward-model vLLM server, on a distinct port):

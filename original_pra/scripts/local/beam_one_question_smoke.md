@@ -254,12 +254,16 @@ Suhrid's ARC paths or assume ARC's `CUDA/13.0.2` module, `CUDA_HOME`,
      --output "$PRA_SMOKE_OUTPUT"
    ```
 
-   The inspected local launcher assigns its first two GPU IDs to the client and
-   its third to the reward server. Unlike the verified one-question Slurm
-   launcher, its reward-server command does not set `--max-model-len 4096`,
-   `--dtype bfloat16` or `--gpu-memory-utilization 0.5`; add/validate equivalent
-   site-local settings if its defaults do not fit the L40. Its cleanup and
-   readiness behavior should also be checked before treating it as exact parity.
+   The current smoke YAML includes reward-server settings that are retained
+   in newly prepared configs, regardless of config name. For a previously
+   prepared config that lacks `reward_server_*` fields, explicitly export
+   `PRA_REWARD_DTYPE=bfloat16`, `PRA_REWARD_MAX_MODEL_LEN=4096`, and
+   `PRA_REWARD_GPU_MEMORY_UTILIZATION=0.5` before launching; do not edit old
+   run artifacts. Environment variables override the YAML values.
+
+   The local launcher assigns its first two GPU IDs to the client and its
+   third to the reward server. Review its cleanup and readiness behavior before
+   treating it as exact parity with the Slurm launcher.
 
 10. **Validate in increasing scope.** Stop at the first failure:
 

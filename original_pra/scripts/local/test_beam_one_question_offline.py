@@ -39,6 +39,7 @@ class SamplingParams:
 class Policy:
     def __init__(self, **kwargs):
         policy_constructor_kwargs.append(kwargs)
+        self.model_config = SimpleNamespace(seed=kwargs.get("seed", 0))
 
     def get_tokenizer(self):
         return Tokenizer()
@@ -119,6 +120,11 @@ if __name__ == "__main__":
         with patch.object(stages_beam, "call_mu_phi", reward):
             beam.main(args)
         assert policy_constructor_kwargs[-1]["max_model_len"] == 4096
+        assert "seed" not in policy_constructor_kwargs[-1]
+        assert args.inference_seed is None
+        assert args.resolved_inference_seed == 0
+        first_summary = next((run_dir / "beam").glob("*/summary.json"))
+        assert json.loads(first_summary.read_text())["args"]["resolved_inference_seed"] == 0
 
         baseline = beam.parse_args(["--config", str(REPO / "configs/inference/beam_qwen3_4b.yaml")])
         assert baseline.policy_max_model_len is None
@@ -169,21 +175,41 @@ if __name__ == "__main__":
     legacy_config = json.loads((run_dir / "config.yaml").read_text())
     del legacy_config["policy_max_model_len"]
     legacy_config["trace_dir"] = str(output / "legacy_beam")
+    legacy_config["inference_seed"] = 123
     legacy_path = output / "legacy_config.yaml"
     legacy_path.write_text(json.dumps(legacy_config))
     with patch.dict(sys.modules, stubs), patch.dict(os.environ, {"RSM_LOG_DIR": ""}):
         legacy_args = beam.parse_args(["--config", str(legacy_path)])
         assert legacy_args.policy_max_model_len is None
+        assert beam.parse_args(["--config", str(legacy_path), "--inference_seed", "456"]).inference_seed == 456
         with patch.object(stages_beam, "call_mu_phi", reward):
             beam.main(legacy_args)
     assert len(policy_constructor_kwargs) == 2
     assert "max_model_len" not in policy_constructor_kwargs[-1]
+    assert policy_constructor_kwargs[-1]["seed"] == 123
+    summary_path = next((output / "legacy_beam").glob("*/summary.json"))
+    assert json.loads(summary_path.read_text())["args"]["inference_seed"] == 123
+    assert json.loads(summary_path.read_text())["args"]["resolved_inference_seed"] == 123
     assert calls == {
         "policy": 4,
         "init": 2,
         "retrieve": 4,
         "reward": [0.1, 0.9, 0.1, 0.9, 0.1, 0.9, 0.1, 0.9],
     }, calls
+
+    # Exercise the opt-in policy through the real controller and saved summary.
+    archive_config = dict(legacy_config, beam_completed_policy="archive", trace_dir=str(output / "archive_beam"))
+    archive_path = output / "archive_config.yaml"
+    archive_path.write_text(json.dumps(archive_config))
+    with patch.dict(sys.modules, stubs), patch.dict(os.environ, {"RSM_LOG_DIR": "", "PRA_TRACE_BEAM_CANDIDATES": "0"}):
+        archive_args = beam.parse_args(["--config", str(archive_path)])
+        with patch.object(stages_beam, "call_mu_phi", reward):
+            beam.main(archive_args)
+    archive_summary = next((output / "archive_beam").glob("*/summary.json"))
+    assert json.loads(archive_summary.read_text())["args"]["beam_completed_policy"] == "archive"
+    assert json.loads(archive_summary.read_text())["args"]["beam_candidate_tracing"] is False
+    archive_results = json.loads(archive_summary.with_name("all_medqa_input_outputs.json").read_text())
+    assert len(archive_results[0]["all_beams"]) == 1
 
     launcher = REPO / "scripts/slurm/inference/pra_beam_one_question.slurm"
     subprocess.run(["bash", "-n", str(launcher)], check=True)

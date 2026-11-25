@@ -24,15 +24,24 @@ def get_correct_answer_letter(answer_idx) -> str:
     return str(answer_idx).strip().upper()
 
 
+def path_score(beam: dict, method: str) -> float:
+    """Score a path by the sum or mean of its per-expansion quality rewards."""
+    if method == "cumulative":
+        return beam["cumulative_score"]
+    if method == "average":
+        return beam["cumulative_score"] / len(beam["steps"]) if beam["steps"] else 0.0
+    raise ValueError(f"Unknown beam scoring method: {method}")
+
+
 def select_final_beam(beams: list, method: str = "cumulative", *, require_parsable: bool = True) -> dict | None:
-    """Select the final beam by cumulative score.
+    """Select the final beam by the configured path score; ties keep input order.
 
     When ``require_parsable`` is True (default), only beams with a parsable
     ``the answer is (X)`` are eligible; returns None if none parse.
     """
     if not beams:
         return None
-    if method != "cumulative":
+    if method not in ("cumulative", "average"):
         raise ValueError(f"Unknown beam final selection method: {method}")
     pool = beams
     if require_parsable:
@@ -40,7 +49,7 @@ def select_final_beam(beams: list, method: str = "cumulative", *, require_parsab
         if not parsable:
             return None
         pool = parsable
-    return max(pool, key=lambda b: b["cumulative_score"])
+    return max(pool, key=lambda b: path_score(b, method))
 
 
 def _beam_predicted(trace) -> str | None:
@@ -179,7 +188,7 @@ def save_results(completed: list, trace_dir: str, config_name: str, test_mode: s
 
 def _select_beam(trace, method: str):
     require = getattr(trace.config, "beam_require_parsable_answer", True)
-    return select_final_beam(trace.beams, method, require_parsable=require)
+    return select_final_beam(trace.get_final_beams(), method, require_parsable=require)
 
 
 def compute_beam_accuracy_by_method(completed: list, method: str) -> dict:
@@ -210,7 +219,7 @@ def compute_beam_majority_voting(completed: list) -> dict:
     correct = wrong = no_answer = 0
     for t in completed:
         correct_letter = get_correct_answer_letter(t.q_dict["answer_idx"])
-        answers = [a for b in t.beams if (a := extract_predicted_answer(b["steps"]))]
+        answers = [a for b in t.get_final_beams() if (a := extract_predicted_answer(b["steps"]))]
         if not answers:
             no_answer += 1
             continue
@@ -234,7 +243,7 @@ def compute_beam_oracle(completed: list) -> dict:
     correct = wrong = no_answer = 0
     for t in completed:
         correct_letter = get_correct_answer_letter(t.q_dict["answer_idx"])
-        answers = [a for b in t.beams if (a := extract_predicted_answer(b["steps"]))]
+        answers = [a for b in t.get_final_beams() if (a := extract_predicted_answer(b["steps"]))]
         if not answers:
             no_answer += 1
         elif correct_letter in answers:
@@ -255,6 +264,7 @@ def compute_all_beam_accuracies(completed: list) -> dict:
     """Compute accuracy using all beam selection methods."""
     return {
         "cumulative": compute_beam_accuracy_by_method(completed, "cumulative"),
+        "average": compute_beam_accuracy_by_method(completed, "average"),
         "majority_voting": compute_beam_majority_voting(completed),
         "oracle": compute_beam_oracle(completed),
     }
