@@ -11,7 +11,12 @@ from pra.utils.args import get_base_parser, add_beam_args, parse_with_config
 from pra.utils.trace_beam import BeamTrace
 from pra.utils.stages import run_reason_beam
 from pra.utils.stages_beam import run_reward_beam, run_search_beam
-from pra.utils.scoring import save_results, format_live_accuracy, print_beam_accuracy_comparison
+from pra.utils.scoring import (
+    format_live_accuracy,
+    load_answer_references,
+    print_beam_accuracy_comparison,
+    save_results,
+)
 from pra.utils.retriever import get_retriever
 
 
@@ -22,6 +27,7 @@ def parse_args(argv=None):
                         help="Split dataset into N shards (by global index modulo).")
     parser.add_argument("--shard_id", type=int, default=0,
                         help="Which shard to run (0 <= shard_id < num_shards).")
+    parser.add_argument("--answer_references_path", help="Evaluator-only JSON map from input IDs to A–D")
     return parse_with_config(
         parser,
         argv,
@@ -90,6 +96,30 @@ def _chunks(seq, size):
         yield seq[i : i + size]
 
 
+def load_inputs(path, *, separate_references=False):
+    with open(path, encoding="utf-8") as stream:
+        rows = [json.loads(line) for line in stream]
+    if separate_references:
+        seen = set()
+        for line, row in enumerate(rows, start=1):
+            if not isinstance(row, dict) or row.keys() != {"id", "question", "options"}:
+                raise ValueError(f"{path}:{line}: expected exactly id, question, and options")
+            for field in ("id", "question"):
+                if not isinstance(row[field], str) or not row[field].strip():
+                    raise ValueError(f"{path}:{line}: {field} must be nonempty text")
+            options = row["options"]
+            if (
+                not isinstance(options, dict)
+                or list(options) != list("ABCD")
+                or any(not isinstance(text, str) or not text.strip() for text in options.values())
+            ):
+                raise ValueError(f"{path}:{line}: expected ordered A–D options with nonempty text")
+            if row["id"] in seen:
+                raise ValueError(f"{path}:{line}: duplicate question ID {row['id']!r}")
+            seen.add(row["id"])
+    return rows
+
+
 def main(args):
     if os.environ.get("CUDA_VISIBLE_DEVICES"):
         vis = os.environ["CUDA_VISIBLE_DEVICES"]
@@ -101,8 +131,8 @@ def main(args):
     else:
         os.environ["CUDA_VISIBLE_DEVICES"] = args.visible_gpus
 
-    with open(args.input_jsonl_path) as f:
-        all_data = [json.loads(line) for line in f]
+    reference_path = getattr(args, "answer_references_path", None)
+    all_data = load_inputs(args.input_jsonl_path, separate_references=bool(reference_path))
     if args.sample_size is not None:
         all_data = all_data[: args.sample_size]
 
@@ -231,18 +261,21 @@ def main(args):
                 uncompleted.extend(updated)
                 completed.extend(done)
 
-            print(
-                f"         Remaining: {len(uncompleted)}, Completed: {len(completed)} | "
-                f"{format_live_accuracy(completed)}"
-            )
+            progress = f"         Remaining: {len(uncompleted)}, Completed: {len(completed)}"
+            if not reference_path:
+                progress += f" | {format_live_accuracy(completed)}"
+            print(progress)
 
     config_name = args.config_name
     if args.num_shards > 1:
         base = config_name or "beam"
         config_name = f"{base}_sh{args.shard_id}of{args.num_shards}"
 
-    output_dir = save_results(completed, args.trace_dir, config_name, "beam", args)
-    print_beam_accuracy_comparison(completed)
+    references = None
+    if reference_path:
+        references = load_answer_references(reference_path, [row["id"] for _, row in indexed])
+    output_dir = save_results(completed, args.trace_dir, config_name, "beam", args, references)
+    print_beam_accuracy_comparison(completed, references)
     print(f"\n[DONE] Saved to: {output_dir}")
 
 

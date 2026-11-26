@@ -34,6 +34,7 @@ class SFTConfig:
     lr_scheduler_type: str = "cosine"
 
     # Data options
+    local_data_dir: Optional[str] = None
     train_subset_size: Optional[int] = None
     train_sample_filter: Optional[List[int]] = None
     use_is_correct_as_reasoning: bool = False
@@ -42,6 +43,7 @@ class SFTConfig:
 
     # Evaluation options
     eval_steps: int = 400
+    eval_strategy: str = "steps"
     eval_dev_size: Optional[int] = 1000
     eval_search_labels: bool = False
 
@@ -316,7 +318,7 @@ def _make_trainer_cls():
 
 
 def _is_main_process() -> bool:
-    return int(os.environ["LOCAL_RANK"]) == 0
+    return int(os.environ.get("RANK", os.environ.get("LOCAL_RANK", "0"))) == 0
 
 
 def _maybe_login_wandb(cfg: SFTConfig, config_dict: dict):
@@ -370,8 +372,15 @@ def run(cfg: SFTConfig) -> str:
         tokenizer.pad_token = tokenizer.eos_token
 
     if _is_main_process():
-        print(f"[sft] Loading dataset: {cfg.dataset}")
-    hf_dataset = load_dataset(cfg.dataset, token=hf_token)
+        print(f"[sft] Loading dataset: {cfg.local_data_dir or cfg.dataset}")
+    if cfg.local_data_dir:
+        data_files = {
+            split: os.path.join(cfg.local_data_dir, f"{split}.jsonl")
+            for split in ("train", "dev")
+        }
+        hf_dataset = load_dataset("json", data_files=data_files)
+    else:
+        hf_dataset = load_dataset(cfg.dataset, token=hf_token)
 
     train_split = hf_dataset["train"]
     if cfg.train_sample_filter is not None:
@@ -423,9 +432,9 @@ def run(cfg: SFTConfig) -> str:
         warmup_steps=cfg.warmup_steps,
         weight_decay=cfg.weight_decay,
         logging_steps=50,
-        save_strategy="steps",
+        save_strategy=cfg.eval_strategy,
         save_steps=cfg.eval_steps,
-        eval_strategy="steps",
+        eval_strategy=cfg.eval_strategy,
         eval_steps=cfg.eval_steps,
         do_train=True,
         do_eval=True,

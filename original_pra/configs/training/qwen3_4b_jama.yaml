@@ -1,0 +1,9 @@
+reward_model_backbone_path: "Qwen/Qwen3-4B-Instruct-2507"
+local_data_dir: "${PRA_OUTPUT_ROOT}/jama/rewards"
+output_root: "${PRA_OUTPUT_ROOT}/jama/sft"
+run_name: "qwen3_4b_jama"
+batch_size: 1
+gradient_accumulation_steps: 2
+num_epochs: 3
+eval_strategy: "epoch"
+eval_dev_size: null

@@ -86,6 +86,7 @@ def run(
     top_k: int,
     max_tokens: int,
     visible_gpus: Optional[str],
+    max_model_len: Optional[int] = None,
 ) -> None:
     if visible_gpus is not None:
         os.environ["CUDA_VISIBLE_DEVICES"] = visible_gpus
@@ -107,7 +108,10 @@ def run(
     )
 
     print(f"[INFO] loading policy: {policy_model_path}  (tp={tensor_parallel_size})")
-    llm = LLM(model=policy_model_path, tensor_parallel_size=tensor_parallel_size)
+    engine_options = {}
+    if max_model_len is not None:
+        engine_options["max_model_len"] = max_model_len
+    llm = LLM(model=policy_model_path, tensor_parallel_size=tensor_parallel_size, **engine_options)
 
     chat_messages = [_make_chat(q) for q in questions]
     print(f"[INFO] sampling n={samples_per_question} per question over {len(chat_messages)} questions")
@@ -120,9 +124,10 @@ def run(
         gt_letter = chr(65 + gt_idx) if 0 <= gt_idx < len(LETTERS) else "?"
         acc, preds, outs, letters_found = _collect_samples(req_out, gt_idx)
         picks_letters = [chr(65 + p) if 0 <= p < len(LETTERS) else "?" for p in preds]
-        picks_texts = [opts[ch] for ch in picks_letters]
+        picks_texts = [opts.get(ch, "") for ch in picks_letters]
         records.append(
             {
+                **({"id": items[i]["id"]} if "id" in items[i] else {}),
                 "question": items[i]["question"],
                 "options": opts,
                 "answer_idx": gt_letter,
@@ -161,6 +166,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p.add_argument("--top_p", type=float, default=0.8)
     p.add_argument("--top_k", type=int, default=20)
     p.add_argument("--max_tokens", type=int, default=2048)
+    p.add_argument("--max_model_len", type=int, default=None,
+                   help="Cap the vLLM context length, including prompt and response.")
     p.add_argument("--visible_gpus", default=None,
                    help="Override CUDA_VISIBLE_DEVICES (e.g. '0,1'). Leave unset inside SLURM.")
     return p.parse_args(argv)
@@ -179,6 +186,7 @@ def main_cli() -> None:
         top_k=args.top_k,
         max_tokens=args.max_tokens,
         visible_gpus=args.visible_gpus,
+        max_model_len=args.max_model_len,
     )
 
 

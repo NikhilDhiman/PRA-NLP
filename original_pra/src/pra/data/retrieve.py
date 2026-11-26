@@ -69,14 +69,24 @@ class MedCPTRetriever:
             embeds = self.model_q(**encoded).last_hidden_state[:, 0, :]
         return np.asarray(embeds.cpu().numpy()[0], dtype="float32")
 
-    def faiss_retrieve(self, query: str, allowed_sources: List[str], topk: int) -> List[str]:
+    def faiss_retrieve(
+        self, query: str, allowed_sources: List[str], topk: int, *, exclude_id: Optional[str] = None
+    ) -> List[str]:
         query_embedding = np.array([self.encode(query)], dtype="float32")
         evidence = []
         for source in allowed_sources:
-            scores, indices = self.faiss_indices[source].search(query_embedding, topk)
+            index = self.faiss_indices[source]
+            k = min(index.ntotal, topk + int(exclude_id is not None))
+            if k == 0:
+                continue
+            scores, indices = index.search(query_embedding, k)
             hits = []
             for idx, score in zip(indices[0], scores[0]):
+                if idx < 0:
+                    continue
                 row = self.in_mem_sources.get(source, idx).copy()
+                if exclude_id is not None and row.get("question_id") == exclude_id:
+                    continue
                 row["score"] = float(score)
                 hits.append(row)
             hits.sort(key=lambda r: r["score"], reverse=True)
@@ -95,10 +105,11 @@ class MedCPTRetriever:
         return [docs[i] for i in order]
 
     def retrieve_and_rerank(
-        self, query: str, allowed_sources: List[str], topk: int, rerank_topk: int
+        self, query: str, allowed_sources: List[str], topk: int, rerank_topk: int,
+        *, exclude_id: Optional[str] = None
     ) -> List[str]:
-        docs = self.faiss_retrieve(query, allowed_sources, topk)
-        return self.rerank(query, docs)[:rerank_topk]
+        docs = self.faiss_retrieve(query, allowed_sources, topk, exclude_id=exclude_id)
+        return self.rerank(query, docs)[:rerank_topk] if docs else []
 
 
 def _options_str(options) -> str:
@@ -126,7 +137,9 @@ def _build_stepwise_retrievals(
             window = steps[: k + 1]
         body = "\n".join(f"Step {n}: {s}" for n, s in window)
         query = f"{question}\n\n{options_str}\n\n{body}"
-        docs = retriever.retrieve_and_rerank(query, sources, topk=topk, rerank_topk=rerank_topk)
+        docs = retriever.retrieve_and_rerank(
+            query, sources, topk=topk, rerank_topk=rerank_topk, exclude_id=item.get("id")
+        )
         out.append({"retrieval_query": query, "related_docs": docs})
     return out
 
@@ -150,7 +163,7 @@ def _process_item(args):
     filtered["model_outputs_steps"] = [
         {"model_output": model_output, "steps": steps, "stepwise_retrievals": retrievals}
     ]
-    filtered["question_id"] = f"{idx}_{moi}"
+    filtered["question_id"] = f"{item.get('id', idx)}_{moi}"
     return idx, filtered, len(steps)
 
 

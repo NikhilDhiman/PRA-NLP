@@ -101,6 +101,8 @@ class MedCPTRetriever:
         for q_idx in range(len(query_embeddings)):
             results = []
             for idx, score in zip(indices[q_idx], scores[q_idx]):
+                if idx < 0:
+                    continue
                 result = self.in_mem_sources.get(source, idx).copy()
                 result["score"] = float(score)
                 results.append(result)

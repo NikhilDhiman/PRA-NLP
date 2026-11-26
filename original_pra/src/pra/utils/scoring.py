@@ -24,6 +24,26 @@ def get_correct_answer_letter(answer_idx) -> str:
     return str(answer_idx).strip().upper()
 
 
+def _reference_letter(trace, references):
+    if references is None:
+        return get_correct_answer_letter(trace.q_dict["answer_idx"])
+    return references[trace.q_dict["id"]]
+
+
+def load_answer_references(path, question_ids):
+    """Read evaluator-only answer letters and validate coverage by question ID."""
+    with open(path, encoding="utf-8") as stream:
+        references = json.load(stream)
+    if not isinstance(references, dict) or any(
+        value not in ("A", "B", "C", "D") for value in references.values()
+    ):
+        raise ValueError(f"{path}: expected a JSON object keyed by question ID with A–D values")
+    missing = set(question_ids) - references.keys()
+    if missing:
+        raise ValueError(f"{path}: missing references for {len(missing)} input IDs (e.g. {min(missing)})")
+    return references
+
+
 def select_final_beam(beams: list, method: str = "cumulative", *, require_parsable: bool = True) -> dict | None:
     """Select the final beam by cumulative score.
 
@@ -83,13 +103,13 @@ def format_live_accuracy(completed: list) -> str:
     )
 
 
-def score_results(completed: list) -> dict:
+def score_results(completed: list, references=None) -> dict:
     """Grade completed beam traces and stamp result fields on each trace."""
     correct_count = wrong_count = no_answer_count = 0
 
     for t in completed:
         predicted = _beam_predicted(t)
-        correct_letter = get_correct_answer_letter(t.q_dict["answer_idx"])
+        correct_letter = _reference_letter(t, references)
         if predicted is None:
             result = "no_answer"
             no_answer_count += 1
@@ -126,7 +146,7 @@ def compute_step_distribution(completed: list) -> dict:
     return {"counts": step_counts, "avg_steps": avg_steps}
 
 
-def save_results(completed: list, trace_dir: str, config_name: str, test_mode: str, args) -> str:
+def save_results(completed: list, trace_dir: str, config_name: str, test_mode: str, args, references=None) -> str:
     """Save results + summary; returns output directory."""
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     slurm_job_id = os.environ.get("SLURM_JOB_ID", "")
@@ -143,14 +163,18 @@ def save_results(completed: list, trace_dir: str, config_name: str, test_mode: s
     os.makedirs(output_dir, exist_ok=True)
 
     with open(os.path.join(output_dir, "all_medqa_input_outputs.json"), "w") as f:
-        json.dump([t.to_dict() for t in completed], f, indent=2, ensure_ascii=False)
+        results = [t.to_dict() for t in completed]
+        if references is not None:
+            for trace, result in zip(completed, results):
+                result["predicted_answer"] = _beam_predicted(trace)
+        json.dump(results, f, indent=2, ensure_ascii=False)
 
     with open(os.path.join(output_dir, "fsm_state_trace.jsonl"), "w") as f:
         for t in completed:
             for entry in t.history:
                 f.write(json.dumps({"j": t.j, **entry}, ensure_ascii=False) + "\n")
 
-    scores = score_results(completed)
+    scores = score_results(completed, references)
     step_dist = compute_step_distribution(completed)
     summary = {
         **scores,
@@ -182,13 +206,13 @@ def _select_beam(trace, method: str):
     return select_final_beam(trace.beams, method, require_parsable=require)
 
 
-def compute_beam_accuracy_by_method(completed: list, method: str) -> dict:
+def compute_beam_accuracy_by_method(completed: list, method: str, references=None) -> dict:
     """Compute accuracy using a specific beam selection method."""
     correct = wrong = no_answer = 0
     for t in completed:
         beam = _select_beam(t, method)
         predicted = extract_predicted_answer(beam["steps"]) if beam else None
-        correct_letter = get_correct_answer_letter(t.q_dict["answer_idx"])
+        correct_letter = _reference_letter(t, references)
         if predicted is None:
             no_answer += 1
         elif predicted == correct_letter:
@@ -205,11 +229,11 @@ def compute_beam_accuracy_by_method(completed: list, method: str) -> dict:
     }
 
 
-def compute_beam_majority_voting(completed: list) -> dict:
+def compute_beam_majority_voting(completed: list, references=None) -> dict:
     """Compute accuracy using majority voting across all beams."""
     correct = wrong = no_answer = 0
     for t in completed:
-        correct_letter = get_correct_answer_letter(t.q_dict["answer_idx"])
+        correct_letter = _reference_letter(t, references)
         answers = [a for b in t.beams if (a := extract_predicted_answer(b["steps"]))]
         if not answers:
             no_answer += 1
@@ -229,11 +253,11 @@ def compute_beam_majority_voting(completed: list) -> dict:
     }
 
 
-def compute_beam_oracle(completed: list) -> dict:
+def compute_beam_oracle(completed: list, references=None) -> dict:
     """Oracle upper bound: correct if ANY beam has the right answer."""
     correct = wrong = no_answer = 0
     for t in completed:
-        correct_letter = get_correct_answer_letter(t.q_dict["answer_idx"])
+        correct_letter = _reference_letter(t, references)
         answers = [a for b in t.beams if (a := extract_predicted_answer(b["steps"]))]
         if not answers:
             no_answer += 1
@@ -251,18 +275,18 @@ def compute_beam_oracle(completed: list) -> dict:
     }
 
 
-def compute_all_beam_accuracies(completed: list) -> dict:
+def compute_all_beam_accuracies(completed: list, references=None) -> dict:
     """Compute accuracy using all beam selection methods."""
     return {
-        "cumulative": compute_beam_accuracy_by_method(completed, "cumulative"),
-        "majority_voting": compute_beam_majority_voting(completed),
-        "oracle": compute_beam_oracle(completed),
+        "cumulative": compute_beam_accuracy_by_method(completed, "cumulative", references),
+        "majority_voting": compute_beam_majority_voting(completed, references),
+        "oracle": compute_beam_oracle(completed, references),
     }
 
 
-def print_beam_accuracy_comparison(completed: list) -> dict:
+def print_beam_accuracy_comparison(completed: list, references=None) -> dict:
     """Print accuracy comparison table for all beam selection methods."""
-    results = compute_all_beam_accuracies(completed)
+    results = compute_all_beam_accuracies(completed, references)
 
     print(f"\n{'='*70}")
     print("BEAM SELECTION METHOD COMPARISON")

@@ -200,6 +200,37 @@ sbatch scripts/slurm/training/pra_sft.slurm configs/training/qwen3_4b.yaml
 You can pass an explicit output path as the last positional argument to any
 stage wrapper.
 
+### JAMA Challenge pipeline
+
+This run uses a reproducible internal 80/10/10 split of the pinned JAMA release.
+Before splitting, the converter groups questions linked by at least 0.85 Jaccard
+similarity of normalized word trigrams. Compare results using the internal
+holdout recorded in `data/jama_challenge/manifest.json`. The JAMA index contains
+training questions and choices only. Retrieval excludes the current training
+question by ID. Beam evaluation is text-only, including cases that refer to figures.
+
+From this directory, with PRA and its training extras installed:
+
+```bash
+scripts/run_jama_pipeline.sh prepare
+scripts/run_jama_pipeline.sh index
+for split in train dev; do
+  scripts/run_jama_pipeline.sh sample "$split"
+  scripts/run_jama_pipeline.sh retrieve "$split"
+  scripts/run_jama_pipeline.sh label "$split"
+done
+scripts/run_jama_pipeline.sh pack
+scripts/run_jama_pipeline.sh train
+scripts/run_jama_pipeline.sh evaluate 0,1,2
+```
+
+The default teacher is Qwen3-235B FP8 with four-way tensor parallelism. Set
+`JAMA_TEACHER_MODEL` and `JAMA_TEACHER_TP` to use a different teacher or GPU
+layout. Set `PRA_RETRIEVER_INDEX` to use a shared index directory. Set `JAMA_SFT_GPUS` to distribute reward training across multiple GPUs.
+Evaluation uses the final model saved after restoring the best dev checkpoint.
+The packer uses the PRA paper's always-search setting and drops unparseable
+teacher scores. Stage outputs are stored under `$PRA_OUTPUT_ROOT/jama`.
+
 ## Layout
 
 ```

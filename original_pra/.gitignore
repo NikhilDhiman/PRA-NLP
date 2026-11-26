@@ -39,3 +39,6 @@ data/faiss_index/*
 
 # Generated eval splits (run scripts/preprocess_biomed_r1_eval.py)
 data/medmcqa/*.jsonl
+
+# Generated JAMA Challenge data
+data/jama_challenge/

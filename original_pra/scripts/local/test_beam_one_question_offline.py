@@ -185,6 +185,97 @@ if __name__ == "__main__":
         "reward": [0.1, 0.9, 0.1, 0.9, 0.1, 0.9, 0.1, 0.9],
     }, calls
 
+    from pra.utils.scoring import get_correct_answer_letter
+    sys.path.insert(0, str(REPO / "scripts"))
+    from prepare_medmcqa import convert_row, has_inline_reference
+
+    source = {
+        "id": "phase1-test-id", "question": "Phase 1 regression question?",
+        "opa": "Option one", "opb": "Option two", "opc": "Option three", "opd": "Option four",
+        "exp": "SECRET_MEDMCQA_EXPLANATION", "answer": "SECRET_ANSWER_FIELD",
+    }
+    for index, (letter, text) in enumerate(zip("ABCD", (
+        "Option one", "Option two", "Option three", "Option four",
+    ))):
+        row, label = convert_row({**source, "cop": index})
+        assert set(row) == {"id", "question", "options"}
+        assert list(row["options"]) == list("ABCD")
+        assert label == letter == get_correct_answer_letter(index)
+        assert row["options"][label] == text
+
+    for changes in ({"cop": -1}, {"cop": 4}, {"cop": True}, {"cop": "0"}, {"opb": " "},
+                    {"opb": None}):
+        try:
+            convert_row({**source, "cop": 0, **changes})
+        except ValueError as exc:
+            assert source["id"] in str(exc)
+        else:
+            raise AssertionError(f"Accepted malformed MedMCQA row: {changes}")
+
+    clean_row, _ = convert_row({**source, "cop": 0})
+    assert not has_inline_reference(clean_row)
+    assert has_inline_reference({**clean_row, "question": "Which is correct? Ans. is A."})
+    assert has_inline_reference({**clean_row, "options": {
+        **clean_row["options"], "D": "Option four\nExplanation: inline solution",
+    }})
+
+    phase1_input = output / "phase1.jsonl"
+    row, label = convert_row({**source, "cop": 0})
+    phase1_input.write_text(json.dumps({**row, "exp": source["exp"]}) + "\n")
+    try:
+        beam.load_inputs(phase1_input, separate_references=True)
+    except ValueError as exc:
+        assert "expected exactly id, question, and options" in str(exc)
+    else:
+        raise AssertionError("Accepted an explanation in the separate-reference input")
+    phase1_input.write_text(json.dumps(row) + "\n")
+
+    references = output / "phase1-references.json"
+    payloads = {"policy": [], "search": [], "reward": []}
+    from pra.utils import reward_model
+
+    def capture_policy(self, prompts, sampling_params):
+        payloads["policy"].extend(prompts)
+        return generate(self, prompts, sampling_params)
+
+    def capture_search(**kwargs):
+        payloads["search"].extend(kwargs["queries"])
+        return retrieve(**kwargs)
+
+    def capture_reward(url, **kwargs):
+        request = kwargs["json"]
+        assert request["model"] == legacy_args.reward_model_path
+        assert "=== DOCUMENTS ===" in request["prompt"] and "Offline evidence one." in request["prompt"]
+        payloads["reward"].append(request)
+        prompt = request["prompt"]
+        score = 0.9 if prompt.rfind("High candidate") > prompt.rfind("Low candidate") else 0.1
+        if len(payloads["reward"]) == 4:
+            # The reference file becomes available only at the final mocked response.
+            references.write_text(json.dumps({row["id"]: label}))
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"choices": [
+            {"text": f"{score},0", "logprobs": {"tokens": [], "top_logprobs": []}}
+        ]})
+
+    phase1_args = beam.parse_args([
+        "--config", str(legacy_path), "--input_jsonl_path", str(phase1_input),
+        "--answer_references_path", str(references), "--trace_dir", str(output / "phase1_beam"),
+    ])
+    generate = Policy.generate
+    with patch.object(Policy, "generate", capture_policy), patch.object(
+        stages_beam, "batch_retrieve", capture_search
+    ), patch.object(reward_model.requests, "post", capture_reward):
+        beam.main(phase1_args)
+    assert [len(payloads[key]) for key in ("policy", "search", "reward")] == [2, 2, 4]
+    for payload in (payloads["policy"] + payloads["search"] + [p["prompt"] for p in payloads["reward"]]):
+        assert row["question"] in payload
+        for forbidden in (source["exp"], source["answer"], source["id"], "answer_idx", str(references)):
+            assert forbidden not in payload
+    phase1_result = next((output / "phase1_beam").iterdir())
+    summary = json.loads((phase1_result / "summary.json").read_text())
+    assert summary["correct"] == summary["total"] == 1
+    prediction = json.loads((phase1_result / "all_medqa_input_outputs.json").read_text())[0]
+    assert prediction["q"] == row and prediction["predicted_answer"] == "A"
+
     launcher = REPO / "scripts/slurm/inference/pra_beam_one_question.slurm"
     subprocess.run(["bash", "-n", str(launcher)], check=True)
     for missing in ("textbooks.index", "textbooks_texts.json", "inference_retrieval_result.json"):
