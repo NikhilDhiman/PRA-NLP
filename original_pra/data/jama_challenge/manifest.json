@@ -1,0 +1,11 @@
+{
+  "dataset": "JesseLiu/Jama_challenge",
+  "revision": "9efeae6",
+  "seed": 42,
+  "word_trigram_jaccard_threshold": 0.85,
+  "counts": {
+    "test": 152,
+    "dev": 152,
+    "train": 1217
+  }
+}
