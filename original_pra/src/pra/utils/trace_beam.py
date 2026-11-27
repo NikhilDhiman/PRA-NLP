@@ -5,7 +5,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from pra.utils.types import Action, Config
 from pra.utils.prompts import PI_THETA_INSTRUCTION, MU_PHI_SYSTEM, STEP_PATTERN
-from pra.utils.scoring import path_score
+from pra.utils.scoring import path_score, SCORING_METHODS, validate_gamma
+from pra.utils import profile
 
 
 def _extract_step_from_text(text: str, current_step: int) -> tuple:
@@ -42,8 +43,10 @@ class BeamTrace:
         self._trace_candidates = os.environ.get("PRA_TRACE_BEAM_CANDIDATES") == "1"
         if config.beam_completed_policy not in ("legacy", "archive"):
             raise ValueError("beam_completed_policy must be legacy or archive")
-        if config.beam_final_selection not in ("cumulative", "average") or config.beam_scoring_scope not in ("final_only", "search_and_final"):
+        if config.beam_final_selection not in SCORING_METHODS or config.beam_scoring_scope not in ("final_only", "search_and_final"):
             raise ValueError("Invalid beam scoring configuration")
+        validate_gamma(config.beam_score_gamma)
+        self._store_rewards = self._trace_candidates or config.beam_final_selection in ("forward_discount", "recency_weighted")
 
         self.action = Action.REASON
         self.i = 0  # current beam step index (0-based)
@@ -133,7 +136,7 @@ class BeamTrace:
         for beam_idx, text, hat_r_qual, _hat_r_dep, _reached_eos, _pending_header in candidates_with_scores:
             parent = self.beams[beam_idx]
             proposed_steps = parent["steps"] + [text]
-            proposed_score = self._search_score({"steps": proposed_steps, "cumulative_score": float(parent["cumulative_score"]) + float(hat_r_qual)})
+            proposed_score = self._search_score(self._proposed_beam(parent, text, hat_r_qual))
             proposed.append((proposed_score, proposed_steps))
         if not proposed:
             return []
@@ -186,8 +189,7 @@ class BeamTrace:
         new_beams = []
         for beam_idx, text, hat_r_qual, hat_r_dep, reached_eos, _pending_header in candidates_with_scores:
             parent = self.beams[beam_idx]
-            cumulative = parent["cumulative_score"] + hat_r_qual
-            new_beams.append((self._search_score({"steps": parent["steps"] + [text], "cumulative_score": cumulative}), hat_r_dep))
+            new_beams.append((self._search_score(self._proposed_beam(parent, text, hat_r_qual)), hat_r_dep))
 
         new_beams.sort(key=lambda x: x[0], reverse=True)
         top = new_beams[: self.config.get_beam_width(self.i)]
@@ -210,9 +212,15 @@ class BeamTrace:
         self._candidates_for_query = None
         self.action = Action.REWARD
 
+    def _proposed_beam(self, parent, text, quality):
+        beam = {"steps": parent["steps"] + [text], "cumulative_score": parent["cumulative_score"] + quality}
+        if self._store_rewards:
+            beam["quality_rewards"] = parent.get("quality_rewards", []) + [quality]
+        return beam
+
     def _search_score(self, beam: dict) -> float:
         method = self.config.beam_final_selection if self.config.beam_scoring_scope == "search_and_final" else "cumulative"
-        return path_score(beam, method)
+        return path_score(beam, method, self.config.beam_score_gamma)
 
     def finalize_expansion(self, candidates_with_scores: List[Tuple[int, str, float, float, bool, Optional[str]]]):
         """Finalize beam expansion/pruning using provided scores, then advance to next step."""
@@ -229,7 +237,7 @@ class BeamTrace:
                 "is_done": reached_eos,
                 "pending_step_header": pending_header if not reached_eos else None,
             }
-            if self._trace_candidates:
+            if self._store_rewards:
                 new_beam["quality_rewards"] = parent.get("quality_rewards", []) + [hat_r_qual]
                 new_beam["candidate_index"] = candidate_index
             new_beams.append((new_beam, hat_r_qual, hat_r_dep, beam_idx))
@@ -277,6 +285,7 @@ class BeamTrace:
             self.beams = [b for b in self.beams if not b["is_done"]]
 
         if not self.beams or all(b["is_done"] for b in self.beams):
+            profile.record("question_done", question=self.j, expansions=self.i + 1)
             self.action = Action.DONE
             return
 
@@ -293,6 +302,7 @@ class BeamTrace:
             self.get_final_beams(),
             self.config.beam_final_selection,
             require_parsable=self.config.beam_require_parsable_answer,
+            gamma=self.config.beam_score_gamma,
         )
 
     def get_final_beams(self) -> List[Dict[str, Any]]:
@@ -307,11 +317,11 @@ class BeamTrace:
             "q": self.q_dict,
             "steps": best_beam["steps"] if best_beam else [],
             "all_beams": [
-                {"steps": b["steps"], "cumulative_score": b["cumulative_score"], "is_done": b["is_done"]}
+                {"steps": b["steps"], "cumulative_score": b["cumulative_score"], "is_done": b["is_done"], **({"quality_rewards": b["quality_rewards"]} if "quality_rewards" in b else {})}
                 for b in self.get_final_beams()
             ],
             "num_beams": len(self.get_final_beams()),
-            "beam_scoring": {"method": self.config.beam_final_selection, "scope": self.config.beam_scoring_scope, "completed_policy": self.config.beam_completed_policy},
+            "beam_scoring": {"method": self.config.beam_final_selection, "scope": self.config.beam_scoring_scope, "completed_policy": self.config.beam_completed_policy, "gamma": self.config.beam_score_gamma},
             "beam_candidate_tracing": self._trace_candidates,
             "history": self.history,
             "E": self.E,

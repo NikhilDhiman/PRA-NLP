@@ -1,6 +1,7 @@
 import time
 from tqdm import tqdm
 
+from pra.utils import profile
 from pra.utils.types import Action, Config
 from pra.utils.reward_model import call_mu_phi, parse_mu_phi_output
 from pra.utils.retriever import batch_retrieve
@@ -41,8 +42,9 @@ def run_reward_beam(traces: list, mu_phi_tokenizer, config: Config, args) -> tup
         # Score all pending candidates
         for beam_idx, text, pending_header, reached_eos in trace.pending_candidates:
             messages = trace.build_mu_phi_prompt(beam_idx, text)
-            output = call_mu_phi(messages, mu_phi_tokenizer, args.reward_model_path, args.reward_model_url, mu_phi_params)
-            scores = parse_mu_phi_output(output)
+            with profile.context(question=trace.j, step=trace.i, reward_pass=pass_name):
+                output = call_mu_phi(messages, mu_phi_tokenizer, args.reward_model_path, args.reward_model_url, mu_phi_params)
+                scores = parse_mu_phi_output(output)
 
             candidates_with_scores.append(
                 (beam_idx, text, scores["hat_r_qual"], scores["hat_r_dep"], reached_eos, pending_header)
@@ -105,6 +107,7 @@ def run_search_beam(traces: list, retriever_sources: list, args) -> tuple:
 
     queries = [trace.build_rho_query() for trace in traces]
 
+    started = time.monotonic()
     all_docs = batch_retrieve(
         queries=queries,
         allowed_sources=retriever_sources,
@@ -116,6 +119,7 @@ def run_search_beam(traces: list, retriever_sources: list, args) -> tuple:
         show_progress=True,
     )
 
+    profile.record("retrieval_batch", queries=len(queries), sources=retriever_sources, returned_docs=sum(map(len, all_docs)), elapsed_seconds=time.monotonic()-started)
     for trace, query, docs in zip(traces, queries, all_docs):
         trace.after_search(query, docs)
 

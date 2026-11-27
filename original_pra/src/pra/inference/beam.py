@@ -169,6 +169,7 @@ def main(args):
         beam_candidates=args.beam_candidates,
         beam_final_selection=args.beam_final_selection,
         beam_scoring_scope=args.beam_scoring_scope,
+        beam_score_gamma=args.beam_score_gamma,
         beam_require_parsable_answer=args.beam_require_parsable_answer,
         beam_completed_policy=args.beam_completed_policy,
         adaptive_beam=args.adaptive_beam,

@@ -1,4 +1,6 @@
+import time
 from vllm import SamplingParams
+from pra.utils import profile
 
 from pra.utils.types import Action, Config
 
@@ -63,13 +65,26 @@ def run_reason_beam(traces: list, pi_theta, config: Config, args) -> tuple:
         )
 
         prompts = [p for _, _, p in prompt_info]
-        outputs = pi_theta.generate(prompts=prompts, sampling_params=params)
+        started = time.monotonic()
+        if profile.enabled():
+            for trace, beam_idx, _ in prompt_info:
+                profile.record("policy_start", question=trace.j, step=step_idx, parent=beam_idx)
+        try:
+            outputs = pi_theta.generate(prompts=prompts, sampling_params=params)
+        except Exception:
+            profile.record("policy_batch", status="error", prompts=len(prompts), elapsed_seconds=time.monotonic()-started)
+            raise
+        profile.record("policy_batch", status="ok", prompts=len(prompts), elapsed_seconds=time.monotonic()-started)
 
         trace_candidates: dict[int, list] = {id(t): [] for t in group_traces}
 
         for (trace, beam_idx, _prompt), out in zip(prompt_info, outputs):
             beam = trace.beams[beam_idx]
+            if profile.enabled():
+                profile.record("policy_prompt", question=trace.j, step=step_idx, parent=beam_idx, prompt_tokens=len(out.prompt_token_ids) if out.prompt_token_ids is not None else None)
             for completion in out.outputs:
+                if profile.enabled():
+                    profile.record("policy_candidate", question=trace.j, step=step_idx, parent=beam_idx, generated_tokens=len(completion.token_ids), finish_reason=completion.finish_reason, stop_reason=completion.stop_reason)
                 raw_text = completion.text
                 if beam["pending_step_header"]:
                     raw_text = beam["pending_step_header"] + raw_text

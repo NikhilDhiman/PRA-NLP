@@ -1,5 +1,6 @@
 import os
 import json
+import math
 from collections import Counter
 from datetime import datetime
 
@@ -24,32 +25,50 @@ def get_correct_answer_letter(answer_idx) -> str:
     return str(answer_idx).strip().upper()
 
 
-def path_score(beam: dict, method: str) -> float:
-    """Score a path by the sum or mean of its per-expansion quality rewards."""
+SCORING_METHODS = ("cumulative", "average", "forward_discount", "recency_weighted")
+
+
+def validate_gamma(gamma):
+    if isinstance(gamma, bool) or not isinstance(gamma, (int, float)) or not math.isfinite(gamma) or not 0 < gamma <= 1:
+        raise ValueError("beam_score_gamma must be finite and in (0, 1]")
+    return float(gamma)
+
+
+def path_score(beam: dict, method: str, gamma: float = 0.9) -> float:
+    """Score a path; discounted methods require one quality reward per step."""
+    if method not in SCORING_METHODS:
+        raise ValueError(f"Unknown beam scoring method: {method}")
     if method == "cumulative":
         return beam["cumulative_score"]
+    steps = beam["steps"]
     if method == "average":
-        return beam["cumulative_score"] / len(beam["steps"]) if beam["steps"] else 0.0
-    raise ValueError(f"Unknown beam scoring method: {method}")
+        return beam["cumulative_score"] / len(steps) if steps else 0.0
+    gamma = validate_gamma(gamma)
+    rewards = beam.get("quality_rewards", [])
+    if len(rewards) != len(steps):
+        raise ValueError("Discounted scoring requires one quality reward per step")
+    if any(isinstance(r, bool) or not isinstance(r, (int, float)) or not math.isfinite(r) for r in rewards):
+        raise ValueError("Quality rewards must be finite numbers")
+    if method == "forward_discount":
+        return sum(gamma ** t * r for t, r in enumerate(rewards))
+    weights = [gamma ** (len(rewards) - 1 - t) for t in range(len(rewards))]
+    return sum(w * r for w, r in zip(weights, rewards)) / sum(weights) if weights else 0.0
 
 
-def select_final_beam(beams: list, method: str = "cumulative", *, require_parsable: bool = True) -> dict | None:
-    """Select the final beam by the configured path score; ties keep input order.
-
-    When ``require_parsable`` is True (default), only beams with a parsable
-    ``the answer is (X)`` are eligible; returns None if none parse.
-    """
+def select_final_beam(beams: list, method: str = "cumulative", *, require_parsable: bool = True, gamma: float = 0.9) -> dict | None:
+    """Select the best eligible path, preserving pool order on ties."""
+    if method not in SCORING_METHODS:
+        raise ValueError(f"Unknown beam final selection method: {method}")
+    if method in ("forward_discount", "recency_weighted"):
+        validate_gamma(gamma)
     if not beams:
         return None
-    if method not in ("cumulative", "average"):
-        raise ValueError(f"Unknown beam final selection method: {method}")
     pool = beams
     if require_parsable:
-        parsable = [b for b in beams if extract_predicted_answer(b.get("steps") or [])]
-        if not parsable:
+        pool = [b for b in beams if extract_predicted_answer(b.get("steps") or [])]
+        if not pool:
             return None
-        pool = parsable
-    return max(pool, key=lambda b: path_score(b, method))
+    return max(pool, key=lambda b: path_score(b, method, gamma))
 
 
 def _beam_predicted(trace) -> str | None:
@@ -188,7 +207,7 @@ def save_results(completed: list, trace_dir: str, config_name: str, test_mode: s
 
 def _select_beam(trace, method: str):
     require = getattr(trace.config, "beam_require_parsable_answer", True)
-    return select_final_beam(trace.get_final_beams(), method, require_parsable=require)
+    return select_final_beam(trace.get_final_beams(), method, require_parsable=require, gamma=trace.config.beam_score_gamma)
 
 
 def compute_beam_accuracy_by_method(completed: list, method: str) -> dict:

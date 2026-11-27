@@ -261,6 +261,8 @@ def batch_retrieve(
         speed = len(queries) / dt if dt > 0 else 0
         print(f"    FAISS done: {len(queries)} queries in {dt:.2f}s ({speed:.2f}q/s)")
 
+    from pra.utils import profile
+    profile.record("retrieval_workload", queries=len(queries), faiss_candidates=sum(len(docs) for docs in doc_lists), reranker_pairs=sum(len(docs) for docs in doc_lists) if use_reranker else 0)
     if not use_reranker:
         return [docs[:rerank_topk] for docs in doc_lists]
 

@@ -116,8 +116,20 @@ to your cluster's GPU type if needed (e.g. `gpu:H100:N`), and set
 
 ### Beam-search inference
 
-`beam_final_selection` chooses `cumulative` (default) or `average`, where
-average divides the sum of quality rewards by the number of generated steps.
+`beam_final_selection` chooses `cumulative` (default), `average`,
+`forward_discount`, or `recency_weighted`. For rewards r_1...r_T and
+`beam_score_gamma` = gamma in (0, 1] (default 0.9), cumulative is
+sum(r_t), average is sum(r_t)/T, forward discount is
+sum(gamma**(t-1) * r_t), and recency weighting is
+sum(gamma**(T-t) * r_t) / sum(gamma**(T-t)). Empty paths score 0 for
+all three normalized/discounted methods. Weighted methods retain step rewards
+even when candidate tracing is off. Both weighted methods can change ordering
+among equal-depth paths; average cannot. At gamma=1, forward discount equals
+cumulative and recency weighting equals average. For nonnegative rewards,
+forward discount is nondecreasing with length but discounts later additions;
+recency weighting is a weighted mean and may rise or fall as a step is added.
+Average and an additive per-step length penalty can change final selection
+across lengths but cannot reorder equal-depth candidates.
 `beam_scoring_scope: final_only` (default) keeps cumulative search ranking and
 uses the selected method for the final choice. `search_and_final` also uses it
 for pruning, dependency decisions, and selection of the retrieval-query path.

@@ -90,8 +90,9 @@ def add_beam_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     parser.add_argument("--beam_candidates", type=int,
                         help="Number of candidates to generate per beam expansion")
     parser.add_argument("--beam_final_selection", type=str,
-                        choices=["cumulative", "average"], default="cumulative",
+                        choices=["cumulative", "average", "forward_discount", "recency_weighted"], default="cumulative",
                         help="How to select the final beam (affects saved steps + headline accuracy)")
+    parser.add_argument("--beam_score_gamma", type=float, default=0.9, help="Discount factor in (0, 1] for weighted path scoring")
     parser.add_argument("--beam_scoring_scope", choices=["final_only", "search_and_final"],
                         default="final_only", help="Apply final scoring to final selection only or also to search ranking")
     parser.add_argument("--beam_completed_policy", choices=["legacy", "archive"], default="legacy",
@@ -175,8 +176,13 @@ def parse_with_config(
             parser.error("--inference_seed must be an integer")
     if getattr(args, "beam_completed_policy", "legacy") not in ("legacy", "archive"):
         parser.error("--beam_completed_policy must be legacy or archive")
-    if getattr(args, "beam_final_selection", "cumulative") not in ("cumulative", "average"):
-        parser.error("--beam_final_selection must be cumulative or average")
+    if getattr(args, "beam_final_selection", "cumulative") not in ("cumulative", "average", "forward_discount", "recency_weighted"):
+        parser.error("invalid --beam_final_selection")
+    from pra.utils.scoring import validate_gamma
+    try:
+        args.beam_score_gamma = validate_gamma(getattr(args, "beam_score_gamma", 0.9))
+    except ValueError as exc:
+        parser.error(str(exc))
     if getattr(args, "beam_scoring_scope", "final_only") not in ("final_only", "search_and_final"):
         parser.error("--beam_scoring_scope must be final_only or search_and_final")
 
