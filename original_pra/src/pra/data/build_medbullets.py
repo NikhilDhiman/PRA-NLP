@@ -31,7 +31,7 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 def main_cli() -> None:
     args = parse_args()
-    _load_medbullets(args.save_dir)
+    _load_medbullets(save_dir=args.save_dir)
 
 if __name__ == "__main__":
     main_cli()
