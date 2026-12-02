@@ -9,11 +9,27 @@ import torch
 from tqdm import tqdm
 from transformers import AutoModel, AutoModelForSequenceClassification, AutoTokenizer
 
+from . import profile
+
 
 DEFAULT_TOPK = 200
 DEFAULT_RERANK_TOPK = 64
 DEFAULT_DEVICE = "cuda:1"
 DEFAULT_SOURCES = ["cpg", "recop", "textbooks", "statpearls"]
+MEDCPT_MAX_LENGTH = 512
+
+
+def _profile_token_lengths(encoder, tokenizer, inputs):
+    if not profile.enabled():
+        return
+    lengths = tokenizer(inputs, truncation=False, padding=False, return_length=True)["length"]
+    profile.record(
+        "retriever_token_lengths",
+        encoder=encoder,
+        max_length=MEDCPT_MAX_LENGTH,
+        input_lengths=lengths,
+        truncated=sum(length > MEDCPT_MAX_LENGTH for length in lengths),
+    )
 
 
 class InMemorySources:
@@ -72,8 +88,9 @@ class MedCPTRetriever:
 
         for batch_idx, i in enumerate(batches):
             batch = queries[i : i + batch_size]
+            _profile_token_lengths("query", self.tokenizer_q, batch)
             encoded = self.tokenizer_q(
-                batch, truncation=True, padding=True, return_tensors="pt", max_length=512
+                batch, truncation=True, padding=True, return_tensors="pt", max_length=MEDCPT_MAX_LENGTH
             )
             encoded = {k: v.to(self.device) for k, v in encoded.items()}
             with torch.inference_mode():
@@ -148,8 +165,9 @@ class MedCPTRetriever:
             return q_idx, []
 
         pairs = [[query, doc] for doc in docs]
+        _profile_token_lengths("cross", tokenizer, pairs)
         encoded = tokenizer(
-            pairs, truncation=True, padding=True, return_tensors="pt", max_length=512
+            pairs, truncation=True, padding=True, return_tensors="pt", max_length=MEDCPT_MAX_LENGTH
         )
         with torch.inference_mode():
             encoded = {k: v.to(self.device) for k, v in encoded.items()}

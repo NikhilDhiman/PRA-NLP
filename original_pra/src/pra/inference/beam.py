@@ -18,6 +18,8 @@ from pra.utils.retriever import get_retriever
 def parse_args(argv=None):
     parser = get_base_parser()
     parser = add_beam_args(parser)
+    parser.add_argument("--capture_first_step", help="Write first policy completions to a new JSON file and exit.")
+    parser.add_argument("--replay_first_step", help="Use captured policy completions for the first beam expansion.")
     parser.add_argument("--num_shards", type=int, default=1,
                         help="Split dataset into N shards (by global index modulo).")
     parser.add_argument("--shard_id", type=int, default=0,
@@ -92,6 +94,14 @@ def _chunks(seq, size):
 
 def main(args):
     args.beam_candidate_tracing = os.environ.get("PRA_TRACE_BEAM_CANDIDATES") == "1"
+    if args.capture_first_step and args.replay_first_step:
+        raise ValueError("First-step capture and replay are mutually exclusive")
+    if args.capture_first_step and os.path.exists(args.capture_first_step):
+        raise FileExistsError(args.capture_first_step)
+    first_step = {} if args.capture_first_step else None
+    if args.replay_first_step:
+        with open(args.replay_first_step, encoding="utf-8") as stream:
+            first_step = json.load(stream)
     if os.environ.get("CUDA_VISIBLE_DEVICES"):
         vis = os.environ["CUDA_VISIBLE_DEVICES"]
         if args.visible_gpus and args.visible_gpus != vis:
@@ -182,6 +192,13 @@ def main(args):
     )
 
     uncompleted = deque(BeamTrace(j, d, pi_theta_tokenizer, config) for j, d in indexed)
+    if args.capture_first_step:
+        for chunk in _chunks(list(uncompleted), args.batch_size_pi_theta):
+            run_reason_beam(chunk, pi_theta, config, args, first_step=first_step)
+        with open(args.capture_first_step, "x", encoding="utf-8") as stream:
+            json.dump(first_step, stream, ensure_ascii=False)
+        print(f"[DONE] Captured first policy completions for {len(first_step)} requests")
+        return
     completed: list = []
     step = 0
 
@@ -229,7 +246,8 @@ def main(args):
                 model_or_tokenizer = pi_theta if action == Action.REASON else mu_phi_tokenizer
                 for chunk in _chunks(buckets[action], batch_size):
                     if chunk:
-                        futures[executor.submit(runner, chunk, model_or_tokenizer, config, args)] = action
+                        options = {"first_step": first_step} if action == Action.REASON else {}
+                        futures[executor.submit(runner, chunk, model_or_tokenizer, config, args, **options)] = action
 
             if not futures and not buckets[Action.SEARCH]:
                 break
