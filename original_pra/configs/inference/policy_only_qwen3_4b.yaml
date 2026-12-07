@@ -1,0 +1,24 @@
+config_name: "policy_only_qwen3_4b"
+
+# Paths
+input_jsonl_paths:
+  - "${PRA_DATA_ROOT}/jamacc/jamacc_test_4_medqa_format_subset200.jsonl"
+  - "${PRA_DATA_ROOT}/medmcqa/test_subset200.jsonl"
+policy_model_path: "Qwen/Qwen3-4B-Instruct-2507"
+output_dir: "${PRA_OUTPUT_ROOT}/policy_only"
+
+# vLLM
+tensor_parallel_size: 1
+max_model_len: 16384
+
+# Policy sampling: identical to configs/inference/beam_qwen3_4b.yaml
+pi_theta_max_tokens: 4096
+pi_theta_temperature: 0.7
+pi_theta_top_p: 0.8
+pi_theta_top_k: 20
+repetition_penalty: 1.1
+
+# Not a generation cap: only used to report num_steps_capped = min(num_steps, K_max)
+K_max: 10
+
+seed: 0

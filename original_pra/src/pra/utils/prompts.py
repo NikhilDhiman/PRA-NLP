@@ -7,6 +7,18 @@ PI_THETA_INSTRUCTION = (
         "You must conclude the answer using the phrase 'the answer is (option alphabet)' at the end of your step."
 )
 
+
+
+def build_pi_theta_messages(q_dict: dict) -> list[dict]:
+        """Chat messages for the policy's first step: system instruction + question with options."""
+        opts = "\n".join(f"({k}): {v}" for k, v in q_dict["options"].items())
+        user_content = f"Question: {q_dict['question']}\n{opts}\n\nAnswer:"
+        return [
+                {"role": "system", "content": PI_THETA_INSTRUCTION},
+                {"role": "user", "content": user_content},
+        ]
+
+
 MU_PHI_SYSTEM = (
         "You are an evaluator responsible for assessing the quality of the last reasoning step in a solution to a medical question.\n"
         "You are provided with relevant documents, the question, and the reasoning path (including prior steps and their rewards, if they exist).\n"

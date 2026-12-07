@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Tuple
 
 from pra.utils.types import Action, Config
-from pra.utils.prompts import PI_THETA_INSTRUCTION, MU_PHI_SYSTEM, STEP_PATTERN
+from pra.utils.prompts import MU_PHI_SYSTEM, STEP_PATTERN, build_pi_theta_messages
 
 
 def _extract_step_from_text(text: str, current_step: int) -> tuple:
@@ -47,13 +47,8 @@ class BeamTrace:
 
         self.history: List[Dict[str, Any]] = []
 
-        opts = "\n".join(f"({k}): {v}" for k, v in q_dict["options"].items())
-        user_content = f"Question: {q_dict['question']}\n{opts}\n\nAnswer:"
         self._base_prompt = tokenizer.apply_chat_template(
-            [
-                {"role": "system", "content": PI_THETA_INSTRUCTION},
-                {"role": "user", "content": user_content},
-            ],
+            build_pi_theta_messages(q_dict),
             tokenize=False,
             add_generation_prompt=True,
         )

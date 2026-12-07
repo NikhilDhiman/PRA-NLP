@@ -31,7 +31,8 @@ dev = ["pytest>=9.0", "ruff"]
 
 [project.scripts]
 pra-beam = "pra.inference.beam:main_cli"
-pra-merge-shards = "pra.inference.merge_shards:main_cli"
+pra-policy = "pra.inference.policy_only:main_cli"
+pra-merge-shards ="pra.inference.merge_shards:main_cli"
 pra-sample = "pra.data.sample:main_cli"
 pra-retrieve = "pra.data.retrieve:main_cli"
 pra-label = "pra.data.label:main_cli"
