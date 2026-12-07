@@ -18,6 +18,7 @@ dependencies = [
   "vllm>=0.11",
   "faiss-cpu>=1.12",
   "huggingface_hub>=0.35",
+  "matplotlib"
 ]
 
 [project.optional-dependencies]
