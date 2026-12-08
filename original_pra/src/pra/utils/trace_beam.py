@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from pra.utils.types import Action, Config
 from pra.utils.prompts import PI_THETA_INSTRUCTION, MU_PHI_SYSTEM, STEP_PATTERN
-from pra.utils.scoring import path_score, SCORING_METHODS, validate_gamma
+from pra.utils.scoring import path_score, SCORING_METHODS, validate_gamma, clipped_quality
 from pra.utils import profile
 
 
@@ -46,7 +46,7 @@ class BeamTrace:
         if config.beam_final_selection not in SCORING_METHODS or config.beam_scoring_scope not in ("final_only", "search_and_final"):
             raise ValueError("Invalid beam scoring configuration")
         validate_gamma(config.beam_score_gamma)
-        self._store_rewards = self._trace_candidates or config.beam_final_selection in ("forward_discount", "recency_weighted")
+        self._store_rewards = self._trace_candidates or config.beam_final_selection in ("forward_discount", "recency_weighted", "clipped_cumulative")
 
         self.action = Action.REASON
         self.i = 0  # current beam step index (0-based)
@@ -61,7 +61,9 @@ class BeamTrace:
         user_content = f"Question: {q_dict['question']}\n{opts}\n\nAnswer:"
         self._base_prompt = tokenizer.apply_chat_template(
             [
-                {"role": "system", "content": PI_THETA_INSTRUCTION},
+                {"role": "system", "content": PI_THETA_INSTRUCTION + (
+                    " Write exactly one coherent reasoning step per continuation."
+                    if config.one_coherent_step else "")},
                 {"role": "user", "content": user_content},
             ],
             tokenize=False,
@@ -253,6 +255,7 @@ class BeamTrace:
                  "cumulative_score": b["cumulative_score"],
                  "average_score": path_score(b, "average"),
                  "search_score": self._search_score(b), "dependency": d,
+                 **({"clipped_rewards": [clipped_quality(v) for v in b["quality_rewards"]], "clipping_bounds": [0.05, 0.95]} if self.config.beam_final_selection == "clipped_cumulative" else {}),
                  "reached_eos": b["is_done"], "survived": rank < len(top)}
                 for rank, (b, _q, d, p_idx) in enumerate(new_beams)
             ]
@@ -265,7 +268,7 @@ class BeamTrace:
                 "num_beams_kept": len(top),
                 "beam_scores": [(b["cumulative_score"], q, d, p_idx) for b, q, d, p_idx in top],
                 "all_candidate_scores": [(b_idx, q, d) for b_idx, _t, q, d, _eos, _hdr in candidates_with_scores],
-                "reward_with_evidence": bool(self.pending_evidence),
+                "reward_with_evidence": bool(self.pending_evidence and not self.config.no_evidence),
                 "beam_final_selection": self.config.beam_final_selection,
                 "beam_scoring_scope": self.config.beam_scoring_scope,
                 "beam_completed_policy": self.config.beam_completed_policy,
@@ -317,10 +320,12 @@ class BeamTrace:
             "q": self.q_dict,
             "steps": best_beam["steps"] if best_beam else [],
             "all_beams": [
-                {"steps": b["steps"], "cumulative_score": b["cumulative_score"], "is_done": b["is_done"], **({"quality_rewards": b["quality_rewards"]} if "quality_rewards" in b else {})}
+                {"steps": b["steps"], "cumulative_score": b["cumulative_score"], "is_done": b["is_done"], **({"quality_rewards": b["quality_rewards"]} if "quality_rewards" in b else {}), **({"clipped_rewards": [clipped_quality(v) for v in b["quality_rewards"]], "effective_score": path_score(b, "clipped_cumulative"), "clipping_bounds": [0.05, 0.95]} if self.config.beam_final_selection == "clipped_cumulative" else {})}
                 for b in self.get_final_beams()
             ],
             "num_beams": len(self.get_final_beams()),
+            "num_archived_beams": len(self.finished_beams),
+            "selected_from_archive": any(best_beam is b for b in self.finished_beams) if best_beam else False,
             "beam_scoring": {"method": self.config.beam_final_selection, "scope": self.config.beam_scoring_scope, "completed_policy": self.config.beam_completed_policy, "gamma": self.config.beam_score_gamma},
             "beam_candidate_tracing": self._trace_candidates,
             "history": self.history,
@@ -330,4 +335,9 @@ class BeamTrace:
             d["predicted_answer"] = self.predicted_answer
             d["correct_answer"] = self.correct_answer
             d["result"] = self.result
+        if self.config.beam_final_selection == "clipped_cumulative":
+            d["clipping_bounds"] = [0.05, 0.95]
+            d["selected_quality_rewards"] = best_beam["quality_rewards"] if best_beam else []
+            d["selected_clipped_rewards"] = [clipped_quality(v) for v in best_beam["quality_rewards"]] if best_beam else []
+            d["selected_effective_score"] = path_score(best_beam, "clipped_cumulative") if best_beam else None
         return d

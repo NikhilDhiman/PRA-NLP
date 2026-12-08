@@ -273,6 +273,34 @@ sbatch scripts/slurm/training/pra_sft.slurm configs/training/qwen3_4b.yaml
 You can pass an explicit output path as the last positional argument to any
 stage wrapper.
 
+## Exploratory study options
+
+The completed 50-question studies and their limitations are recorded in
+[`PRA_EXPERIMENT_RECORD_20261208.md`](../PRA_EXPERIMENT_RECORD_20261208.md).
+The cohort was reused for exploratory work and is not a held-out benchmark.
+
+Beam inference supports `--one_coherent_step` to append an instruction to
+the policy prompt and `--no_evidence` to bypass retrieval and score with an
+empty evidence list. The reward system instruction still refers to evidence.
+Both options default to off. `--beam_final_selection clipped_cumulative` uses
+the sum of quality rewards clipped to `[0.05, 0.95]`; raw rewards remain in the
+trace, and nonfinite quality rewards abort this mode. Use
+`--beam_scoring_scope search_and_final` to apply that score to pruning as well
+as final selection. Archive and legacy completed-path handling remain distinct.
+
+Setting `PRA_ANSWER_POLICY=last_explicit` selects the last explicitly stated
+A–D answer across the retained trajectory; without it, historical extraction
+is unchanged. `PRA_QUERY_MODEL_PATH` and `PRA_CROSS_MODEL_PATH` optionally
+point the retriever at local model snapshots. When `PRA_PROFILE_JSONL` is set,
+profiles can include complete policy prompts and raw generated text; the
+no-evidence mode also logs reward prompts. Handle these files accordingly.
+
+The local `study50`, `followup50`, and `archive50` scripts capture the specific
+study workflow and reference its shared-machine artifacts. Those artifacts,
+including the frozen inputs, model snapshots, indexes and outputs, are not
+included in the repository. The scripts' shared paths and GPU mapping need
+review on another host; never rerun into an existing output directory.
+
 ## Layout
 
 ```

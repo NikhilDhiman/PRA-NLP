@@ -44,6 +44,8 @@ class CompletedBeamTest(unittest.TestCase):
         self.assertEqual(compute_beam_accuracy_by_method([t], "cumulative")["correct"], 1)
         self.assertEqual(compute_beam_oracle([t])["correct"], 1)
         self.assertEqual(len(t.to_dict()["all_beams"]), 2)
+        self.assertEqual(t.to_dict()["num_archived_beams"], 2)
+        self.assertTrue(t.to_dict()["selected_from_archive"])
 
     def test_multiple_finished_and_active_paths_and_pruned_candidates(self):
         t = trace(width=3)

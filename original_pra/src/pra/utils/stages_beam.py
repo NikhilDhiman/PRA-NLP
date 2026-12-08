@@ -1,4 +1,5 @@
 import time
+import math
 from tqdm import tqdm
 
 from pra.utils import profile
@@ -17,12 +18,18 @@ def run_reward_beam(traces: list, mu_phi_tokenizer, config: Config, args) -> tup
     mu_phi_params = {"max_tokens": 5, "temperature": 0.0, "logprobs": 20}
 
     total_candidates = sum(len(t.pending_candidates) for t in traces)
-    pass_name = "with_E" if any(getattr(t, "pending_evidence", False) for t in traces) else "no_E"
+    pass_name = "no_evidence" if config.no_evidence else ("with_E" if any(getattr(t, "pending_evidence", False) for t in traces) else "no_E")
     print(f"  [Beam Reward:{pass_name}] Scoring {total_candidates} candidates from {len(traces)} traces")
 
     pbar = tqdm(traces, desc=f"Beam reward scoring ({pass_name})", unit="trace")
     for trace in pbar:
         candidates_with_scores = []
+
+        if config.no_evidence and not trace.pending_evidence:
+            trace.E = []
+            trace.pending_evidence = True
+            trace.history.append({"action": "beam_reward_decision", "step": trace.i,
+                                  "decision": "bypass_search_empty_evidence"})
 
         # Fast-path: if theta_dep <= 0, SEARCH is always desired, so skip pass-1 reward
         # (avoid scoring candidates without evidence).
@@ -42,9 +49,17 @@ def run_reward_beam(traces: list, mu_phi_tokenizer, config: Config, args) -> tup
         # Score all pending candidates
         for beam_idx, text, pending_header, reached_eos in trace.pending_candidates:
             messages = trace.build_mu_phi_prompt(beam_idx, text)
+            if config.no_evidence:
+                profile.record("empty_evidence_reward_prompt", question=trace.j, step=trace.i,
+                               document_count=len(trace.E or []), messages=messages)
             with profile.context(question=trace.j, step=trace.i, reward_pass=pass_name):
                 output = call_mu_phi(messages, mu_phi_tokenizer, args.reward_model_path, args.reward_model_url, mu_phi_params)
                 scores = parse_mu_phi_output(output)
+
+            if config.beam_final_selection == "clipped_cumulative" and not math.isfinite(scores["hat_r_qual"]):
+                profile.record("nonfinite_quality_abort", question=trace.j, step=trace.i,
+                               raw_quality=repr(scores["hat_r_qual"]))
+                raise ValueError("Nonfinite quality reward in clipped scoring; aborting without substitution")
 
             candidates_with_scores.append(
                 (beam_idx, text, scores["hat_r_qual"], scores["hat_r_dep"], reached_eos, pending_header)
@@ -82,7 +97,7 @@ def run_reward_beam(traces: list, mu_phi_tokenizer, config: Config, args) -> tup
                 {
                     "action": "beam_reward_decision",
                     "step": trace.i,
-                    "decision": "finalize_after_search",
+                    "decision": "finalize_without_evidence" if config.no_evidence else "finalize_after_search",
                     "theta_dep": trace.config.theta_dep,
                 }
             )
@@ -104,6 +119,8 @@ def run_search_beam(traces: list, retriever_sources: list, args) -> tuple:
     """Handle SEARCH action for beam search: retrieve docs and re-enter REWARD."""
     if not traces:
         return [], []
+    if args.no_evidence:
+        raise RuntimeError("No-evidence condition must never enter retrieval")
 
     queries = [trace.build_rho_query() for trace in traces]
 

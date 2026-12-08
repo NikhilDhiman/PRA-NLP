@@ -1,4 +1,4 @@
-"""Opt-in, content-free JSONL instrumentation for local inference profiles."""
+"""Opt-in JSONL instrumentation; some events contain prompts and generated text."""
 import contextlib
 import json
 import os

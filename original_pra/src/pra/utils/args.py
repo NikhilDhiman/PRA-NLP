@@ -85,12 +85,15 @@ def get_base_parser() -> argparse.ArgumentParser:
 
 def add_beam_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     """Add arguments specific to beam search mode."""
+    parser.add_argument("--no_evidence", action="store_true", help="Bypass retrieval and score with empty evidence.")
+    parser.add_argument("--one_coherent_step", action="store_true",
+                        help="Ask the policy to write one coherent reasoning step per continuation.")
     parser.add_argument("--beam_width", type=int,
                         help="Number of top beams to keep at each step")
     parser.add_argument("--beam_candidates", type=int,
                         help="Number of candidates to generate per beam expansion")
     parser.add_argument("--beam_final_selection", type=str,
-                        choices=["cumulative", "average", "forward_discount", "recency_weighted"], default="cumulative",
+                        choices=["cumulative", "average", "forward_discount", "recency_weighted", "clipped_cumulative"], default="cumulative",
                         help="How to select the final beam (affects saved steps + headline accuracy)")
     parser.add_argument("--beam_score_gamma", type=float, default=0.9, help="Discount factor in (0, 1] for weighted path scoring")
     parser.add_argument("--beam_scoring_scope", choices=["final_only", "search_and_final"],
@@ -176,7 +179,7 @@ def parse_with_config(
             parser.error("--inference_seed must be an integer")
     if getattr(args, "beam_completed_policy", "legacy") not in ("legacy", "archive"):
         parser.error("--beam_completed_policy must be legacy or archive")
-    if getattr(args, "beam_final_selection", "cumulative") not in ("cumulative", "average", "forward_discount", "recency_weighted"):
+    if getattr(args, "beam_final_selection", "cumulative") not in ("cumulative", "average", "forward_discount", "recency_weighted", "clipped_cumulative"):
         parser.error("invalid --beam_final_selection")
     from pra.utils.scoring import validate_gamma
     try:

@@ -1,4 +1,5 @@
 import json
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import List, Optional
@@ -60,17 +61,19 @@ class MedCPTRetriever:
         self.sources = sources or DEFAULT_SOURCES
         self.rerank_devices = rerank_devices or [device]
 
-        self.model_q = AutoModel.from_pretrained("ncbi/MedCPT-Query-Encoder").to(device)
+        query_model = os.environ.get("PRA_QUERY_MODEL_PATH", "ncbi/MedCPT-Query-Encoder")
+        self.cross_model_path = os.environ.get("PRA_CROSS_MODEL_PATH", "ncbi/MedCPT-Cross-Encoder")
+        self.model_q = AutoModel.from_pretrained(query_model).to(device)
         self.model_q.eval()
-        self.tokenizer_q = AutoTokenizer.from_pretrained("ncbi/MedCPT-Query-Encoder")
+        self.tokenizer_q = AutoTokenizer.from_pretrained(query_model)
 
         self.models_c = {}
         for dev in self.rerank_devices:
-            model = AutoModelForSequenceClassification.from_pretrained("ncbi/MedCPT-Cross-Encoder").to(dev)
+            model = AutoModelForSequenceClassification.from_pretrained(self.cross_model_path).to(dev)
             model.eval()
             self.models_c[dev] = model
         self.model_c = self.models_c[self.rerank_devices[0]]
-        self.tokenizer_c = AutoTokenizer.from_pretrained("ncbi/MedCPT-Cross-Encoder")
+        self.tokenizer_c = AutoTokenizer.from_pretrained(self.cross_model_path)
 
         self.in_mem_sources = InMemorySources(index_path=index_path, sources=self.sources)
         self.faiss_indices = {
@@ -192,7 +195,7 @@ class MedCPTRetriever:
 
         # Per-worker tokenizers because HF fast tokenizers are not always thread-safe.
         tokenizers = [
-            AutoTokenizer.from_pretrained("ncbi/MedCPT-Cross-Encoder")
+            AutoTokenizer.from_pretrained(self.cross_model_path)
             for _ in range(num_workers)
         ]
 

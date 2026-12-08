@@ -116,15 +116,21 @@ def run_reason_beam(traces: list, pi_theta, config: Config, args, *, first_step=
         for (trace, beam_idx, _prompt), out in zip(prompt_info, outputs):
             beam = trace.beams[beam_idx]
             if profile.enabled():
-                profile.record("policy_prompt", question=trace.j, step=step_idx, parent=beam_idx, prompt_tokens=len(out.prompt_token_ids) if out.prompt_token_ids is not None else None)
+                profile.record("policy_prompt", question=trace.j, question_id=trace.q_dict.get("id"), step=step_idx, parent=beam_idx, prompt=_prompt, prompt_tokens=len(out.prompt_token_ids) if out.prompt_token_ids is not None else None)
             for completion in out.outputs:
                 if profile.enabled():
                     profile.record("policy_candidate", question=trace.j, step=step_idx, parent=beam_idx, generated_tokens=0 if replay else len(completion.token_ids), replayed_tokens=len(completion.token_ids) if replay else 0, finish_reason=completion.finish_reason, stop_reason=completion.stop_reason)
+                candidate_index = len(trace_candidates[id(trace)])
                 raw_text = completion.text
                 if beam["pending_step_header"]:
                     raw_text = beam["pending_step_header"] + raw_text
 
                 cleaned, pending_header = trace.extract_step(raw_text, beam_idx)
+                profile.record("step_extraction", question=trace.j, question_id=trace.q_dict.get("id"), step=step_idx,
+                               parent=beam_idx, candidate_index=candidate_index,
+                               completion_text=completion.text, extraction_input=raw_text,
+                               stored_step=cleaned, pending_header=pending_header,
+                               finish_reason=completion.finish_reason, stop_reason=completion.stop_reason)
                 reached_eos = (completion.finish_reason == "stop" and completion.stop_reason is None)
                 trace_candidates[id(trace)].append((beam_idx, cleaned, pending_header, reached_eos))
 

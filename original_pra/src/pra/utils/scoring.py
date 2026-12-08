@@ -11,6 +11,12 @@ def extract_predicted_answer(steps: list) -> str | None:
     """Return the answer letter parsed from the last reasoning step, uppercased."""
     if not steps:
         return None
+    if os.environ.get("PRA_ANSWER_POLICY") == "last_explicit":
+        text = "\n\n".join(step or "" for step in steps)
+        matches = [m for pattern in ANSWER_LAST_STEP_PATTERNS for m in pattern.finditer(text)
+                   if m.group(1).upper() in "ABCD"
+                   and (m.end() == len(text) or not text[m.end()].isalpha())]
+        return max(matches, key=lambda m: (m.start(), m.end())).group(1).upper() if matches else None
     last = steps[-1] or ""
     for pattern in ANSWER_LAST_STEP_PATTERNS:
         match = pattern.search(last)
@@ -25,7 +31,14 @@ def get_correct_answer_letter(answer_idx) -> str:
     return str(answer_idx).strip().upper()
 
 
-SCORING_METHODS = ("cumulative", "average", "forward_discount", "recency_weighted")
+SCORING_METHODS = ("cumulative", "average", "forward_discount", "recency_weighted", "clipped_cumulative")
+
+
+def clipped_quality(value):
+    """Clip a finite quality reward; fail closed for nonnumeric/nonfinite input."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError("Clipped scoring requires finite numeric quality rewards")
+    return min(0.95, max(0.05, value))
 
 
 def validate_gamma(gamma):
@@ -49,6 +62,8 @@ def path_score(beam: dict, method: str, gamma: float = 0.9) -> float:
         raise ValueError("Discounted scoring requires one quality reward per step")
     if any(isinstance(r, bool) or not isinstance(r, (int, float)) or not math.isfinite(r) for r in rewards):
         raise ValueError("Quality rewards must be finite numbers")
+    if method == "clipped_cumulative":
+        return sum(clipped_quality(r) for r in rewards)
     if method == "forward_discount":
         return sum(gamma ** t * r for t, r in enumerate(rewards))
     weights = [gamma ** (len(rewards) - 1 - t) for t in range(len(rewards))]

@@ -133,14 +133,17 @@ def main(args):
     os.makedirs(args.trace_dir, exist_ok=True)
 
     retriever_sources = [s.strip() for s in args.retriever_sources.split(",")]
-    print(f"[INFO] Pre-initializing retriever on {args.retriever_device}...")
-    print(f"[INFO] Retriever sources: {retriever_sources}")
-    get_retriever(
-        device=args.retriever_device,
-        rerank_devices=[args.retriever_device],
-        index_path=args.retriever_index_path,
-        sources=retriever_sources,
-    )
+    if not args.no_evidence:
+        print(f"[INFO] Pre-initializing retriever on {args.retriever_device}...")
+        print(f"[INFO] Retriever sources: {retriever_sources}")
+        get_retriever(
+            device=args.retriever_device,
+            rerank_devices=[args.retriever_device],
+            index_path=args.retriever_index_path,
+            sources=retriever_sources,
+        )
+    else:
+        print("[INFO] No-evidence mode: retriever initialization and search bypassed.")
 
     print(f"[INFO] pi_theta: {args.policy_model_path}")
     print(f"[INFO] mu_phi: {args.reward_model_path}")
@@ -182,6 +185,8 @@ def main(args):
         beam_score_gamma=args.beam_score_gamma,
         beam_require_parsable_answer=args.beam_require_parsable_answer,
         beam_completed_policy=args.beam_completed_policy,
+        one_coherent_step=args.one_coherent_step,
+        no_evidence=args.no_evidence,
         adaptive_beam=args.adaptive_beam,
         beam_candidates_start=args.beam_candidates_start,
         beam_candidates_end=args.beam_candidates_end,
